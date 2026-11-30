@@ -93,6 +93,28 @@ public interface ReservationRoundMapper {
             @Param("version") Integer version
     );
 
+    // 卖家发起交易匹配，同时冻结预约队列。
+    @Update("""
+            UPDATE reservation_rounds
+            SET status = 'MATCHING',
+                frozen_at = COALESCE(frozen_at, #{now}),
+                seller_responded_at = #{now},
+                matching_deadline = #{matchingDeadline},
+                version = version + 1
+            WHERE id = #{id}
+              AND status IN ('OPEN', 'FROZEN')
+              AND seller_response_deadline > #{now}
+              AND #{matchingDeadline} > #{now}
+              AND version = #{version}
+            """)
+    int startMatching(
+            @Param("id") Long id,
+            @Param("now") LocalDateTime now,
+            @Param("matchingDeadline")
+            LocalDateTime matchingDeadline,
+            @Param("version") Integer version
+    );
+
     @Update("""
             UPDATE reservation_rounds
             SET status = 'CANCELLED',

@@ -146,6 +146,28 @@ public interface ProductReservationMapper {
     )
     int insert(ProductReservation reservation);
 
+    // 向当前候选买家发出交易邀请。
+    @Update("""
+            UPDATE product_reservations
+            SET status = 'INVITED',
+                invited_at = #{now},
+                invitation_deadline = #{invitationDeadline},
+                version = version + 1
+            WHERE id = #{id}
+              AND round_id = #{roundId}
+              AND status = 'ACTIVE'
+              AND #{invitationDeadline} > #{now}
+              AND version = #{version}
+            """)
+    int invite(
+            @Param("id") Long id,
+            @Param("roundId") Long roundId,
+            @Param("now") LocalDateTime now,
+            @Param("invitationDeadline")
+            LocalDateTime invitationDeadline,
+            @Param("version") Integer version
+    );
+
     @Update("""
             UPDATE product_reservations
             SET status = 'CANCELLED',
