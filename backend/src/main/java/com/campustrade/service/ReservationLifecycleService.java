@@ -6,6 +6,7 @@ import com.campustrade.mapper.ProductReservationMapper;
 import com.campustrade.mapper.ReservationRoundMapper;
 import com.campustrade.model.ReservationRound;
 import com.campustrade.model.ReservationRoundStatus;
+import com.campustrade.model.ReservationStatus;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -26,18 +27,22 @@ public class ReservationLifecycleService {
     private final Clock clock;
     private final ReservationDrawService drawService;
 
+    private final TradeResponseService tradeResponseService;
+
     public ReservationLifecycleService(
             ReservationRoundMapper roundMapper,
             ProductReservationMapper reservationMapper,
             JdbcTemplate jdbcTemplate,
             Clock clock,
-            ReservationDrawService drawService
+            ReservationDrawService drawService,
+            TradeResponseService tradeResponseService
     ) {
         this.roundMapper = roundMapper;
         this.reservationMapper = reservationMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.clock = clock;
         this.drawService = drawService;
+        this.tradeResponseService = tradeResponseService;
     }
 
     // =================================================
@@ -46,6 +51,7 @@ public class ReservationLifecycleService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireNoActiveRound(Long productId) {
+
         ReservationRound round =
                 roundMapper.findActiveByProductIdForUpdate(
                         productId
@@ -85,6 +91,7 @@ public class ReservationLifecycleService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelSellerReservations(Long sellerId) {
+
         List<Long> productIds = jdbcTemplate.query(
                 """
                 SELECT id
@@ -98,6 +105,7 @@ public class ReservationLifecycleService {
         );
 
         for (Long productId : productIds) {
+
             cancelProductReservations(
                     productId,
                     "SELLER_BANNED"
@@ -106,11 +114,12 @@ public class ReservationLifecycleService {
     }
 
     // =================================================
-    // 封禁买家：取消个人预约并调整候补队列
+    // 封禁买家：取消个人预约及交易邀请
     // =================================================
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void cancelBuyerReservations(Long buyerId) {
+
         List<Long> roundIds = jdbcTemplate.query(
                 """
                 SELECT rr.id
@@ -118,8 +127,12 @@ public class ReservationLifecycleService {
                 JOIN product_reservations pr
                   ON rr.id = pr.round_id
                 WHERE pr.buyer_id = ?
-                  AND pr.status = 'ACTIVE'
-                  AND rr.status IN ('OPEN', 'FROZEN')
+                  AND pr.status IN ('ACTIVE', 'INVITED')
+                  AND rr.status IN (
+                      'OPEN',
+                      'FROZEN',
+                      'MATCHING'
+                  )
                 ORDER BY rr.id
                 """,
                 (rs, rowNum) -> rs.getLong("id"),
@@ -128,7 +141,6 @@ public class ReservationLifecycleService {
 
         for (Long roundId : roundIds) {
 
-            // 锁定轮次后重新检查状态。
             ReservationRound round =
                     roundMapper.findByIdForUpdate(
                             roundId
@@ -138,6 +150,19 @@ public class ReservationLifecycleService {
                 continue;
             }
 
+            // Day 28：交易匹配阶段单独处理。
+            if (round.getStatus()
+                    == ReservationRoundStatus.MATCHING) {
+
+                tradeResponseService.cancelMatchingBuyer(
+                        round,
+                        buyerId
+                );
+
+                continue;
+            }
+
+            // 已结束轮次不再处理。
             if (round.getStatus()
                     != ReservationRoundStatus.OPEN
                     && round.getStatus()
@@ -145,10 +170,8 @@ public class ReservationLifecycleService {
                 continue;
             }
 
-            // 获得轮次锁之后再获取时间。
             LocalDateTime now = now();
 
-            // 确认目标买家仍具有有效预约。
             var reservation =
                     reservationMapper
                             .findByRoundAndBuyerForUpdate(
@@ -158,16 +181,12 @@ public class ReservationLifecycleService {
 
             if (reservation == null
                     || reservation.getStatus()
-                        != com.campustrade.model
-                            .ReservationStatus.ACTIVE) {
+                    != ReservationStatus.ACTIVE) {
                 continue;
             }
 
-            // 若首次抽签已经到期但尚未执行，
-            // 先补做首次抽签。
             ensureFirstDraw(round, now);
 
-            // 取消目标买家的预约资格。
             int rows = jdbcTemplate.update(
                     """
                     UPDATE product_reservations
@@ -198,13 +217,10 @@ public class ReservationLifecycleService {
 
             if (remaining == 0) {
 
-                // 最后一位有效买家退出，关闭轮次。
                 closeEmptyRound(round, now);
 
             } else {
 
-                // 保持其他买家的相对排名，
-                // 不触发新的随机抽签。
                 drawService.compactQueue(round);
             }
         }
@@ -280,13 +296,20 @@ public class ReservationLifecycleService {
             String reason,
             LocalDateTime now
     ) {
+        // Day 28：支持取消交易匹配中的轮次。
         if (round.getStatus()
                 == ReservationRoundStatus.MATCHING) {
-            throw new ProductConflictException(
-                    "当前轮次已进入交易匹配阶段"
+
+            tradeResponseService.cancelMatchingForGovernance(
+                    round,
+                    reason,
+                    now
             );
+
+            return;
         }
 
+        // 保留原有普通预约轮次的取消逻辑。
         reservationMapper.cancelAllActiveByRoundId(
                 round.getId(),
                 reason,

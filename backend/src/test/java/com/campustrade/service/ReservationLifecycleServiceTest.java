@@ -1,4 +1,3 @@
-
 package com.campustrade.service;
 
 import com.campustrade.exception.ProductConflictException;
@@ -39,6 +38,7 @@ class ReservationLifecycleServiceTest {
     private ProductReservationMapper reservationMapper;
     private JdbcTemplate jdbcTemplate;
     private ReservationDrawService drawService;
+    private TradeResponseService tradeResponseService;
 
     private ReservationLifecycleService service;
 
@@ -58,6 +58,10 @@ class ReservationLifecycleServiceTest {
                 ReservationDrawService.class
         );
 
+        tradeResponseService = mock(
+                TradeResponseService.class
+        );
+
         Clock clock = Clock.fixed(
                 Instant.parse("2026-11-27T06:00:00Z"),
                 ZoneId.of("Asia/Shanghai")
@@ -68,7 +72,8 @@ class ReservationLifecycleServiceTest {
                 reservationMapper,
                 jdbcTemplate,
                 clock,
-                drawService
+                drawService,
+                tradeResponseService
         );
     }
 
@@ -90,12 +95,15 @@ class ReservationLifecycleServiceTest {
                 NOW.minusSeconds(30);
 
         round.setFirstReservedAt(firstTime);
+
         round.setPriorityEndsAt(
                 firstTime.plusMinutes(1)
         );
+
         round.setCoolingEndsAt(
                 firstTime.plusMinutes(30)
         );
+
         round.setSellerResponseDeadline(
                 firstTime.plusMinutes(60)
         );
@@ -193,7 +201,8 @@ class ReservationLifecycleServiceTest {
 
         verifyNoInteractions(
                 reservationMapper,
-                drawService
+                drawService,
+                tradeResponseService
         );
     }
 
@@ -254,7 +263,8 @@ class ReservationLifecycleServiceTest {
 
         verifyNoInteractions(
                 reservationMapper,
-                drawService
+                drawService,
+                tradeResponseService
         );
 
         verify(roundMapper, never()).cancel(
@@ -308,7 +318,10 @@ class ReservationLifecycleServiceTest {
                 0
         );
 
-        verifyNoInteractions(drawService);
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     @Test
@@ -344,7 +357,10 @@ class ReservationLifecycleServiceTest {
                         NOW
                 );
 
-        verifyNoInteractions(drawService);
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     @Test
@@ -373,6 +389,11 @@ class ReservationLifecycleServiceTest {
                         "ADMIN_OFF_SHELF"
                 )
         );
+
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     // =================================================
@@ -381,78 +402,91 @@ class ReservationLifecycleServiceTest {
 
     @Test
     void sellerBanCancelsAllProductRounds() {
+        Long secondProductId = 11L;
+        Long secondRoundId = 101L;
+
         when(jdbcTemplate.query(
                 contains("FROM products"),
                 org.mockito.ArgumentMatchers
                         .<RowMapper<Long>>any(),
                 eq(SELLER_ID)
-        )).thenReturn(List.of(10L, 11L));
-
-        when(roundMapper.findActiveByProductIdForUpdate(
-                10L
         )).thenReturn(
-                round(
-                        100L,
-                        10L,
-                        ReservationRoundStatus.OPEN
+                List.of(
+                        PRODUCT_ID,
+                        secondProductId
                 )
         );
 
-        when(roundMapper.findActiveByProductIdForUpdate(
-                11L
-        )).thenReturn(
-                round(
-                        101L,
-                        11L,
-                        ReservationRoundStatus.FROZEN
-                )
+        ReservationRound firstRound = round(
+                ROUND_ID,
+                PRODUCT_ID,
+                ReservationRoundStatus.OPEN
         );
+
+        ReservationRound secondRound = round(
+                secondRoundId,
+                secondProductId,
+                ReservationRoundStatus.FROZEN
+        );
+
+        when(roundMapper.findActiveByProductIdForUpdate(
+                PRODUCT_ID
+        )).thenReturn(firstRound);
+
+        when(roundMapper.findActiveByProductIdForUpdate(
+                secondProductId
+        )).thenReturn(secondRound);
 
         when(roundMapper.cancel(
-                100L,
+                ROUND_ID,
                 "SELLER_BANNED",
                 NOW,
                 0
         )).thenReturn(1);
 
         when(roundMapper.cancel(
-                101L,
+                secondRoundId,
                 "SELLER_BANNED",
                 NOW,
                 0
         )).thenReturn(1);
 
-        service.cancelSellerReservations(SELLER_ID);
+        service.cancelSellerReservations(
+                SELLER_ID
+        );
 
         verify(reservationMapper)
                 .cancelAllActiveByRoundId(
-                        100L,
+                        ROUND_ID,
                         "SELLER_BANNED",
                         NOW
                 );
 
         verify(reservationMapper)
                 .cancelAllActiveByRoundId(
-                        101L,
+                        secondRoundId,
                         "SELLER_BANNED",
                         NOW
                 );
 
         verify(roundMapper).cancel(
-                100L,
+                ROUND_ID,
                 "SELLER_BANNED",
                 NOW,
                 0
         );
 
         verify(roundMapper).cancel(
-                101L,
+                secondRoundId,
                 "SELLER_BANNED",
                 NOW,
                 0
         );
 
-        verifyNoInteractions(drawService);
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     @Test
@@ -469,7 +503,8 @@ class ReservationLifecycleServiceTest {
         verifyNoInteractions(
                 roundMapper,
                 reservationMapper,
-                drawService
+                drawService,
+                tradeResponseService
         );
     }
 
@@ -513,6 +548,8 @@ class ReservationLifecycleServiceTest {
                 );
 
         verify(drawService).compactQueue(round);
+
+        verifyNoInteractions(tradeResponseService);
     }
 
     @Test
@@ -543,7 +580,10 @@ class ReservationLifecycleServiceTest {
                 0
         );
 
-        verifyNoInteractions(drawService);
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     @Test
@@ -576,7 +616,10 @@ class ReservationLifecycleServiceTest {
                 anyInt()
         );
 
-        verifyNoInteractions(drawService);
+        verifyNoInteractions(
+                drawService,
+                tradeResponseService
+        );
     }
 
     @Test
@@ -588,29 +631,79 @@ class ReservationLifecycleServiceTest {
         verifyNoInteractions(
                 roundMapper,
                 reservationMapper,
+                drawService,
+                tradeResponseService
+        );
+    }
+
+    // =================================================
+    // Day 28：匹配阶段管理员治理
+    // =================================================
+
+    @Test
+    void matchingRoundDelegatesToTradeResponseService() {
+
+        ReservationRound matchingRound = round(
+                ROUND_ID,
+                PRODUCT_ID,
+                ReservationRoundStatus.MATCHING
+        );
+
+        when(roundMapper.findActiveByProductIdForUpdate(
+                PRODUCT_ID
+        )).thenReturn(matchingRound);
+
+        service.cancelProductReservations(
+                PRODUCT_ID,
+                "ADMIN_OFF_SHELF"
+        );
+
+        verify(tradeResponseService)
+                .cancelMatchingForGovernance(
+                        matchingRound,
+                        "ADMIN_OFF_SHELF",
+                        NOW
+                );
+
+        verifyNoInteractions(
+                reservationMapper,
                 drawService
+        );
+
+        verify(roundMapper, never()).cancel(
+                anyLong(),
+                anyString(),
+                any(LocalDateTime.class),
+                anyInt()
         );
     }
 
     @Test
-    void matchingRoundRequiresFutureLifecycleHandling() {
-        when(roundMapper.findActiveByProductIdForUpdate(
-                PRODUCT_ID
-        )).thenReturn(
-                round(
-                        ROUND_ID,
-                        PRODUCT_ID,
-                        ReservationRoundStatus.MATCHING
-                )
+    void matchingBuyerBanDelegatesToTradeResponseService() {
+
+        ReservationRound matchingRound = round(
+                ROUND_ID,
+                PRODUCT_ID,
+                ReservationRoundStatus.MATCHING
         );
 
-        assertThrows(
-                ProductConflictException.class,
-                () -> service.cancelProductReservations(
-                        PRODUCT_ID,
-                        "ADMIN_OFF_SHELF"
-                )
+        givenBuyerRoundIds(
+                List.of(ROUND_ID)
         );
+
+        when(roundMapper.findByIdForUpdate(
+                ROUND_ID
+        )).thenReturn(matchingRound);
+
+        service.cancelBuyerReservations(
+                BUYER_ID
+        );
+
+        verify(tradeResponseService)
+                .cancelMatchingBuyer(
+                        matchingRound,
+                        BUYER_ID
+                );
 
         verifyNoInteractions(
                 reservationMapper,
@@ -619,7 +712,7 @@ class ReservationLifecycleServiceTest {
     }
 
     // =================================================
-    // Day 26 新增测试
+    // Day 26：抽签及候补队列治理回归测试
     // =================================================
 
     @Test
@@ -701,7 +794,10 @@ class ReservationLifecycleServiceTest {
         order.verify(drawService)
                 .compactQueue(round);
 
-        assertEquals(1, round.getDrawVersion());
+        assertEquals(
+                1,
+                round.getDrawVersion()
+        );
     }
 
     @Test
@@ -736,7 +832,10 @@ class ReservationLifecycleServiceTest {
                         any()
                 );
 
-        assertEquals(3, round.getDrawVersion());
+        assertEquals(
+                3,
+                round.getDrawVersion()
+        );
     }
 
     @Test
@@ -767,7 +866,10 @@ class ReservationLifecycleServiceTest {
                         any()
                 );
 
-        assertEquals(2, round.getDrawVersion());
+        assertEquals(
+                2,
+                round.getDrawVersion()
+        );
     }
 
     @Test

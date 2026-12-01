@@ -282,6 +282,13 @@ def cleanup(connection, accounts, product_id):
                 for row in rounds:
 
                     round_id = row["id"]
+                    cursor.execute(
+                        """
+                        DELETE FROM trades
+                        WHERE round_id = %s
+                        """,
+                        (round_id,)
+                    )
 
                     cursor.execute(
                         """
