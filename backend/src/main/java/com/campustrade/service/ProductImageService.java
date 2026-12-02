@@ -317,41 +317,69 @@ public class ProductImageService {
         }
     }
 
-    private void requireReadableProduct(
-            Long productId,
-            Authentication authentication
-    ) {
+        private void requireReadableProduct(
+                Long productId,
+                Authentication authentication
+        ) {
         Product product = productMapper.findById(productId);
 
         if (product == null) {
-            throw new ProductNotFoundException(productId);
+                throw new ProductNotFoundException(productId);
         }
 
+        // 已发布商品的图片允许公开访问。
         if ("PUBLISHED".equals(product.getStatus())) {
-            return;
+                return;
         }
 
-        // 非公开商品的图片仅允许卖家本人读取。
+        // 非公开商品需要有效的登录身份。
         if (authentication == null
                 || !authentication.isAuthenticated()) {
-            throw new ProductNotFoundException(productId);
+                throw new ProductNotFoundException(productId);
         }
 
         Long currentUserId;
 
         try {
-            currentUserId =
-                    userIdResolver.requireCurrentUserId(
-                            authentication
-                    );
+                currentUserId =
+                        userIdResolver.requireCurrentUserId(
+                                authentication
+                        );
         } catch (AccessDeniedException ex) {
-            throw new ProductNotFoundException(productId);
+                throw new ProductNotFoundException(productId);
         }
 
-        if (!currentUserId.equals(product.getSellerId())) {
-            throw new ProductNotFoundException(productId);
+        // 卖家保留原有的商品图片访问权限。
+        if (currentUserId.equals(product.getSellerId())) {
+                return;
         }
-    }
+
+        // Day 29：正式交易买家可以读取交易中的商品图片。
+        if ("TRADING".equals(product.getStatus())) {
+
+                Integer count = jdbcTemplate.queryForObject(
+                        """
+                        SELECT COUNT(*)
+                        FROM trades
+                        WHERE active_product_id = ?
+                        AND buyer_id = ?
+                        AND seller_id = ?
+                        AND status = 'IN_PROGRESS'
+                        """,
+                        Integer.class,
+                        productId,
+                        currentUserId,
+                        product.getSellerId()
+                );
+
+                if (count != null && count == 1) {
+                return;
+                }
+        }
+
+        // 其他用户无权访问非公开商品图片。
+        throw new ProductNotFoundException(productId);
+        }
 
     private byte[] readAndValidateFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {

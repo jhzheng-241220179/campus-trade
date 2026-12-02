@@ -612,112 +612,180 @@ public class ReservationService {
     // 构建前端响应
     // =================================================
 
-    private ReservationResponse buildResponse(
-            Product product,
-            ReservationRound round,
-            ProductReservation reservation,
-            Long buyerId,
-            LocalDateTime now
-    ) {
-        boolean published =
-                "PUBLISHED".equals(product.getStatus());
+private ReservationResponse buildResponse(
+        Product product,
+        ReservationRound round,
+        ProductReservation reservation,
+        Long buyerId,
+        LocalDateTime now
+) {
+    boolean published =
+            "PUBLISHED".equals(product.getStatus());
 
-        boolean isSeller =
-                buyerId.equals(product.getSellerId());
+    boolean isSeller =
+            buyerId.equals(product.getSellerId());
 
-        boolean roundOpen =
-                round == null
-                || (
-                    round.getStatus() == ReservationRoundStatus.OPEN
-                    && now.isBefore(round.getCoolingEndsAt())
-                );
-
-        boolean canReserve =
-                published
-                && !isSeller
-                && roundOpen
-                && reservation == null;
-
-        if (canReserve) {
-            canReserve =
-                    reservationMapper.countActiveByBuyerId(buyerId)
-                            < properties.getMaxActiveReservations()
-
-                    && !isInCancellationCooldown(
-                            product.getId(), buyerId, now
-                    );
-        }
-
-        boolean canCancel =
-                round != null
-                && reservation != null
-                && reservation.getStatus() == ReservationStatus.ACTIVE
-                && (
-                    round.getStatus() == ReservationRoundStatus.OPEN
-                    || round.getStatus() == ReservationRoundStatus.FROZEN
-                )
-                && now.isBefore(round.getSellerResponseDeadline());
-
-        if (round == null) {
-            return new ReservationResponse(
-                    product.getId(),
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    null,
-                    0,
-                    null,
-                    null,
-                    null,
-                    null,
-                    canReserve,
-                    false,
-                    now,
-                    null
+    boolean roundOpen =
+            round == null
+            || (
+                round.getStatus() == ReservationRoundStatus.OPEN
+                && now.isBefore(round.getCoolingEndsAt())
             );
-        }
 
-        int activeCount =
-                reservationMapper.countActiveByRoundId(round.getId());
+    // =================================================
+    // 是否允许预约
+    // =================================================
 
-        ReservationRoundStatus visibleStatus = round.getStatus();
+    boolean canReserve =
+            published
+            && !isSeller
+            && roundOpen
+            && reservation == null;
 
-        if (visibleStatus == ReservationRoundStatus.OPEN
-                && !now.isBefore(round.getCoolingEndsAt())) {
+    if (canReserve) {
+        canReserve =
+                reservationMapper.countActiveByBuyerId(buyerId)
+                        < properties.getMaxActiveReservations()
 
-            visibleStatus = ReservationRoundStatus.FROZEN;
-        }
+                && !isInCancellationCooldown(
+                        product.getId(), buyerId, now
+                );
+    }
 
+    // =================================================
+    // 是否允许取消预约
+    // =================================================
+
+    boolean canCancel =
+            round != null
+            && reservation != null
+            && reservation.getStatus() == ReservationStatus.ACTIVE
+            && (
+                round.getStatus() == ReservationRoundStatus.OPEN
+                || round.getStatus() == ReservationRoundStatus.FROZEN
+            )
+            && now.isBefore(round.getSellerResponseDeadline());
+
+    // =================================================
+    // 不存在有效预约轮次
+    // =================================================
+
+    if (round == null) {
         return new ReservationResponse(
                 product.getId(),
-                round.getId(),
-                visibleStatus,
-                round.getFirstReservedAt(),
-                round.getPriorityEndsAt(),
-                round.getCoolingEndsAt(),
-                round.getSellerResponseDeadline(),
-                activeCount,
-
-                reservation == null
-                        ? null : reservation.getId(),
-
-                reservation == null
-                        ? null : reservation.getStatus(),
-
-                reservation == null
-                        ? null : reservation.getReservationOrder(),
-
-                reservation == null
-                        ? null : reservation.getQueuePosition(),
-
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                null,
+                null,
                 canReserve,
-                canCancel,
+                false,
                 now,
-                round.getDrawVersion()
+                null,
+                null,
+                null,
+                null,
+                false,
+                false
         );
     }
+
+    int activeCount =
+            reservationMapper.countActiveByRoundId(round.getId());
+
+    ReservationRoundStatus visibleStatus = round.getStatus();
+
+    if (visibleStatus == ReservationRoundStatus.OPEN
+            && !now.isBefore(round.getCoolingEndsAt())) {
+
+        visibleStatus = ReservationRoundStatus.FROZEN;
+    }
+
+    // =================================================
+    // Day 29：是否允许卖家发起匹配
+    // =================================================
+
+    boolean canStartMatching =
+            published
+            && isSeller
+            && activeCount > 0
+            && (
+                visibleStatus == ReservationRoundStatus.OPEN
+                || visibleStatus == ReservationRoundStatus.FROZEN
+            )
+            && round.getSellerResponseDeadline() != null
+            && now.isBefore(
+                    round.getSellerResponseDeadline()
+            );
+
+    // =================================================
+    // Day 29：是否允许买家响应交易邀请
+    // =================================================
+
+    boolean canRespond =
+            published
+            && !isSeller
+            && visibleStatus == ReservationRoundStatus.MATCHING
+            && reservation != null
+            && reservation.getStatus() == ReservationStatus.INVITED
+            && round.getMatchingDeadline() != null
+            && reservation.getInvitationDeadline() != null
+            && now.isBefore(
+                    round.getMatchingDeadline()
+            )
+            && now.isBefore(
+                    reservation.getInvitationDeadline()
+            );
+
+    // =================================================
+    // 构建完整预约及交易匹配响应
+    // =================================================
+
+    return new ReservationResponse(
+            product.getId(),
+            round.getId(),
+            visibleStatus,
+            round.getFirstReservedAt(),
+            round.getPriorityEndsAt(),
+            round.getCoolingEndsAt(),
+            round.getSellerResponseDeadline(),
+            activeCount,
+
+            reservation == null
+                    ? null : reservation.getId(),
+
+            reservation == null
+                    ? null : reservation.getStatus(),
+
+            reservation == null
+                    ? null : reservation.getReservationOrder(),
+
+            reservation == null
+                    ? null : reservation.getQueuePosition(),
+
+            canReserve,
+            canCancel,
+            now,
+            round.getDrawVersion(),
+
+            round.getMatchingDeadline(),
+
+            reservation == null
+                    ? null : reservation.getInvitedAt(),
+
+            reservation == null
+                    ? null : reservation.getInvitationDeadline(),
+
+            canStartMatching,
+            canRespond
+    );
+}
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock)

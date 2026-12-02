@@ -40,6 +40,13 @@ export interface ReservationResponse {
   serverTime: string
 
   drawVersion: number | null
+
+  matchingDeadline: string | null
+  invitedAt: string | null
+  invitationDeadline: string | null
+
+  canStartMatching: boolean
+  canRespond: boolean
 }
 
 export async function getReservation(

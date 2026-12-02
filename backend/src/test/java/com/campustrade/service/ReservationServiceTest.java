@@ -1114,4 +1114,371 @@ class ReservationServiceTest {
 
         verifyNoInteractions(drawService);
     }
+
+    // =================================================
+    // Day 29：交易匹配查询接口
+    // =================================================
+
+    private ReservationRound givenMatchingRoundForQuery() {
+
+        ReservationRound round =
+                existingRound(NOW.minusMinutes(35));
+
+        round.setStatus(
+                ReservationRoundStatus.MATCHING
+        );
+
+        round.setMatchingDeadline(
+                NOW.plusMinutes(40)
+        );
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(3);
+
+        return round;
+    }
+
+    private ProductReservation givenInvitedBuyerForQuery() {
+
+        ProductReservation reservation =
+                existingReservation(
+                        ReservationStatus.INVITED
+                );
+
+        reservation.setQueuePosition(1);
+
+        reservation.setInvitedAt(
+                NOW.minusMinutes(5)
+        );
+
+        reservation.setInvitationDeadline(
+                NOW.plusMinutes(10)
+        );
+
+        return reservation;
+    }
+
+    @Test
+    void sellerCanStartMatchingDuringOpenRound() {
+
+        ReservationRound round =
+                existingRound(NOW.minusSeconds(30));
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(2);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertTrue(result.canStartMatching());
+        assertFalse(result.canRespond());
+        assertFalse(result.canReserve());
+
+        assertEquals(
+                ReservationRoundStatus.OPEN,
+                result.roundStatus()
+        );
+    }
+
+    @Test
+    void sellerCanStartMatchingAfterQueueFrozen() {
+
+        ReservationRound round =
+                existingRound(NOW.minusMinutes(35));
+
+        round.setStatus(
+                ReservationRoundStatus.FROZEN
+        );
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(2);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertTrue(result.canStartMatching());
+        assertFalse(result.canRespond());
+    }
+
+    @Test
+    void sellerCannotStartMatchingWithoutCandidates() {
+
+        ReservationRound round =
+                existingRound(NOW.minusMinutes(5));
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(0);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertFalse(result.canStartMatching());
+        assertFalse(result.canRespond());
+    }
+
+    @Test
+    void sellerCannotStartMatchingAtExactDeadline() {
+
+        ReservationRound round =
+                existingRound(NOW.minusMinutes(60));
+
+        round.setStatus(
+                ReservationRoundStatus.FROZEN
+        );
+
+        round.setSellerResponseDeadline(NOW);
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(2);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertFalse(result.canStartMatching());
+    }
+
+    @Test
+    void buyerCannotStartMatching() {
+
+        ReservationRound round =
+                existingRound(NOW.minusMinutes(5));
+
+        existingReservation(
+                ReservationStatus.ACTIVE
+        );
+
+        when(roundMapper.findActiveByProductId(
+                PRODUCT_ID
+        )).thenReturn(round);
+
+        when(reservationMapper.countActiveByRoundId(
+                ROUND_ID
+        )).thenReturn(2);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertFalse(result.canStartMatching());
+        assertFalse(result.canRespond());
+    }
+
+    @Test
+    void invitedBuyerReceivesMatchingAndInvitationDeadlines() {
+
+        givenMatchingRoundForQuery();
+
+        givenInvitedBuyerForQuery();
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertEquals(
+                ReservationRoundStatus.MATCHING,
+                result.roundStatus()
+        );
+
+        assertEquals(
+                ReservationStatus.INVITED,
+                result.reservationStatus()
+        );
+
+        assertEquals(
+                NOW.plusMinutes(40),
+                result.matchingDeadline()
+        );
+
+        assertEquals(
+                NOW.minusMinutes(5),
+                result.invitedAt()
+        );
+
+        assertEquals(
+                NOW.plusMinutes(10),
+                result.invitationDeadline()
+        );
+
+        assertEquals(1, result.queuePosition());
+
+        assertTrue(result.canRespond());
+
+        assertFalse(result.canStartMatching());
+        assertFalse(result.canReserve());
+        assertFalse(result.canCancel());
+
+        verifyNoInteractions(drawService);
+    }
+
+    @Test
+    void ordinaryMatchingCandidateCannotRespond() {
+
+        givenMatchingRoundForQuery();
+
+        ProductReservation reservation =
+                existingReservation(
+                        ReservationStatus.ACTIVE
+                );
+
+        reservation.setQueuePosition(2);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertEquals(
+                ReservationRoundStatus.MATCHING,
+                result.roundStatus()
+        );
+
+        assertEquals(
+                ReservationStatus.ACTIVE,
+                result.reservationStatus()
+        );
+
+        assertEquals(2, result.queuePosition());
+
+        assertEquals(
+                NOW.plusMinutes(40),
+                result.matchingDeadline()
+        );
+
+        assertNull(result.invitedAt());
+        assertNull(result.invitationDeadline());
+
+        assertFalse(result.canRespond());
+        assertFalse(result.canStartMatching());
+        assertFalse(result.canCancel());
+        assertFalse(result.canReserve());
+    }
+
+    @Test
+    void invitedBuyerCannotRespondAtExactInvitationDeadline() {
+
+        givenMatchingRoundForQuery();
+
+        ProductReservation reservation =
+                givenInvitedBuyerForQuery();
+
+        reservation.setInvitationDeadline(NOW);
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertEquals(
+                ReservationStatus.INVITED,
+                result.reservationStatus()
+        );
+
+        assertEquals(
+                NOW,
+                result.invitationDeadline()
+        );
+
+        assertFalse(result.canRespond());
+
+        verifyNoInteractions(drawService);
+    }
+
+    @Test
+    void overallMatchingDeadlinePreventsResponse() {
+
+        ReservationRound round =
+                givenMatchingRoundForQuery();
+
+        round.setMatchingDeadline(NOW);
+
+        givenInvitedBuyerForQuery();
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertFalse(result.canRespond());
+
+        assertFalse(result.canStartMatching());
+    }
+
+    @Test
+    void sellerMatchingQueryDoesNotExposeBuyerInvitation() {
+
+        givenMatchingRoundForQuery();
+
+        ReservationResponse result =
+                service.getReservation(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertEquals(
+                ReservationRoundStatus.MATCHING,
+                result.roundStatus()
+        );
+
+        assertEquals(
+                NOW.plusMinutes(40),
+                result.matchingDeadline()
+        );
+
+        assertEquals(
+                3,
+                result.activeReservationCount()
+        );
+
+        assertNull(result.reservationId());
+        assertNull(result.reservationStatus());
+        assertNull(result.invitedAt());
+        assertNull(result.invitationDeadline());
+
+        assertFalse(result.canStartMatching());
+        assertFalse(result.canRespond());
+    }
 }

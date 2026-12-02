@@ -270,4 +270,194 @@ class ProductImageServiceTest {
         order.verify(productMapper)
                 .findByIdForUpdate(PRODUCT_ID);
     }
+        // =================================================
+    // Day 29：正式交易商品图片访问权限
+    // =================================================
+
+    @Test
+    void tradingBuyerCanListProductImages() {
+        Long buyerId = 2L;
+
+        when(authentication.isAuthenticated())
+                .thenReturn(true);
+
+        when(userIdResolver.requireCurrentUserId(authentication))
+                .thenReturn(buyerId);
+
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "TRADING"));
+
+        when(jdbcTemplate.queryForObject(
+                contains("FROM trades"),
+                eq(Integer.class),
+                eq(PRODUCT_ID),
+                eq(buyerId),
+                eq(SELLER_ID)
+        )).thenReturn(1);
+
+        ProductImage image = new ProductImage();
+
+        image.setId(5L);
+        image.setProductId(PRODUCT_ID);
+        image.setDisplayOrder(0);
+
+        when(imageMapper.findByProductId(PRODUCT_ID))
+                .thenReturn(List.of(image));
+
+        List<ProductImageResponse> result =
+                service.listImages(
+                        PRODUCT_ID,
+                        authentication
+                );
+
+        assertEquals(1, result.size());
+        assertEquals(5L, result.getFirst().id());
+
+        assertEquals(
+                "/api/products/10/images/5",
+                result.getFirst().url()
+        );
+    }
+
+    @Test
+    void unrelatedUserCannotListTradingProductImages() {
+        Long otherUserId = 3L;
+
+        when(authentication.isAuthenticated())
+                .thenReturn(true);
+
+        when(userIdResolver.requireCurrentUserId(authentication))
+                .thenReturn(otherUserId);
+
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "TRADING"));
+
+        when(jdbcTemplate.queryForObject(
+                contains("FROM trades"),
+                eq(Integer.class),
+                eq(PRODUCT_ID),
+                eq(otherUserId),
+                eq(SELLER_ID)
+        )).thenReturn(0);
+
+        assertThrows(
+                ProductNotFoundException.class,
+                () -> service.listImages(
+                        PRODUCT_ID,
+                        authentication
+                )
+        );
+
+        verifyNoInteractions(imageMapper);
+    }
+
+    @Test
+    void tradingSellerRetainsImageAccess() {
+        when(authentication.isAuthenticated())
+                .thenReturn(true);
+
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "TRADING"));
+
+        when(imageMapper.findByProductId(PRODUCT_ID))
+                .thenReturn(List.of());
+
+        assertDoesNotThrow(
+                () -> service.listImages(
+                        PRODUCT_ID,
+                        authentication
+                )
+        );
+
+        verify(imageMapper).findByProductId(PRODUCT_ID);
+
+        verify(jdbcTemplate, never()).queryForObject(
+                contains("FROM trades"),
+                eq(Integer.class),
+                anyLong(),
+                anyLong(),
+                anyLong()
+        );
+    }
+
+    @Test
+    void anonymousCannotReadTradingProductImages() {
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "TRADING"));
+
+        assertThrows(
+                ProductNotFoundException.class,
+                () -> service.listImages(
+                        PRODUCT_ID,
+                        null
+                )
+        );
+
+        verifyNoInteractions(imageMapper);
+    }
+
+    @Test
+    void unrelatedUserCannotReadTradingImageDirectly() {
+        Long otherUserId = 3L;
+
+        when(authentication.isAuthenticated())
+                .thenReturn(true);
+
+        when(userIdResolver.requireCurrentUserId(authentication))
+                .thenReturn(otherUserId);
+
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "TRADING"));
+
+        when(jdbcTemplate.queryForObject(
+                contains("FROM trades"),
+                eq(Integer.class),
+                eq(PRODUCT_ID),
+                eq(otherUserId),
+                eq(SELLER_ID)
+        )).thenReturn(0);
+
+        assertThrows(
+                ProductNotFoundException.class,
+                () -> service.readImage(
+                        PRODUCT_ID,
+                        5L,
+                        authentication
+                )
+        );
+
+        verifyNoInteractions(imageMapper);
+    }
+
+    @Test
+    void tradingBuyerCannotReadDraftProductImages() {
+        Long buyerId = 2L;
+
+        when(authentication.isAuthenticated())
+                .thenReturn(true);
+
+        when(userIdResolver.requireCurrentUserId(authentication))
+                .thenReturn(buyerId);
+
+        when(productMapper.findById(PRODUCT_ID))
+                .thenReturn(product(SELLER_ID, "DRAFT"));
+
+        assertThrows(
+                ProductNotFoundException.class,
+                () -> service.listImages(
+                        PRODUCT_ID,
+                        authentication
+                )
+        );
+
+        verifyNoInteractions(imageMapper);
+
+        verify(jdbcTemplate, never()).queryForObject(
+                contains("FROM trades"),
+                eq(Integer.class),
+                anyLong(),
+                anyLong(),
+                anyLong()
+        );
+    }
 }

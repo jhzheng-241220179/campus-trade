@@ -37,7 +37,17 @@ public record ReservationResponse(
 
         LocalDateTime serverTime,
 
-        Integer drawVersion
+        Integer drawVersion,
+
+        LocalDateTime matchingDeadline,
+
+        LocalDateTime invitedAt,
+
+        LocalDateTime invitationDeadline,
+
+        boolean canStartMatching,
+
+        boolean canRespond
 
 ) {
 }

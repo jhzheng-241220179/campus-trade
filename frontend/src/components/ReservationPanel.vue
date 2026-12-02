@@ -1,4 +1,3 @@
-
 <script setup lang="ts">
 import {
   computed,
@@ -19,10 +18,20 @@ import {
   cancelReservation,
 } from '../api/reservations'
 
+import {
+  startMatching,
+  acceptInvitation,
+  declineInvitation,
+} from '../api/trades'
+
 import type {
   ReservationResponse,
   ReservationStatus,
 } from '../api/reservations'
+
+import type {
+  TradeDecisionResponse,
+} from '../api/trades'
 
 const props = defineProps<{
   productId: number
@@ -34,6 +43,9 @@ const authStore = useAuthStore()
 
 const reservation =
   ref<ReservationResponse | null>(null)
+
+const acceptedTrade =
+  ref<TradeDecisionResponse | null>(null)
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -51,6 +63,9 @@ let timer: number | undefined
 let requestVersion = 0
 let lastRefreshAt = 0
 
+const NORMAL_REFRESH_INTERVAL = 15000
+const MATCHING_REFRESH_INTERVAL = 3000
+
 const isSeller = computed(
   () => authStore.user?.id === props.sellerId,
 )
@@ -66,6 +81,10 @@ const statusLabels: Record<
   EXPIRED: '交易邀请已过期',
   CANCELLED: '已取消预约',
 }
+
+// ================================================
+// 服务器时间及倒计时
+// ================================================
 
 // 后端预约时间统一使用北京时间。
 // LocalDateTime 本身不包含时区。
@@ -88,26 +107,47 @@ function parseServerTime(
     : null
 }
 
-function applyResponse(
-  result: ReservationResponse,
+function syncServerTime(
+  serverTime: string,
 ) {
-  reservation.value = result
-
   const timestamp =
-    parseServerTime(result.serverTime)
+    parseServerTime(serverTime)
 
   if (timestamp !== null) {
     serverOffset = timestamp - Date.now()
   }
 
-  currentTime.value = Date.now() + serverOffset
+  currentTime.value =
+    Date.now() + serverOffset
+}
+
+function applyResponse(
+  result: ReservationResponse,
+) {
+  reservation.value = result
+
+  syncServerTime(result.serverTime)
+
   lastRefreshAt = Date.now()
+}
+
+function isBeforeDeadline(
+  deadline: string | null,
+): boolean {
+  const timestamp =
+    parseServerTime(deadline)
+
+  return (
+    timestamp !== null &&
+    currentTime.value < timestamp
+  )
 }
 
 function formatCountdown(
   deadline: string | null,
 ): string {
-  const timestamp = parseServerTime(deadline)
+  const timestamp =
+    parseServerTime(deadline)
 
   if (timestamp === null) {
     return '--:--'
@@ -141,11 +181,34 @@ function formatCountdown(
   return `${pad(minutes)}:${pad(remainingSeconds)}`
 }
 
+function formatServerDate(
+  value: string | null,
+): string {
+  const timestamp =
+    parseServerTime(value)
+
+  if (timestamp === null) {
+    return '暂无时间信息'
+  }
+
+  return new Date(timestamp).toLocaleString(
+    'zh-CN',
+    {
+      timeZone: 'Asia/Shanghai',
+      hour12: false,
+    },
+  )
+}
+
 // ================================================
-// 当前预约阶段
+// 当前预约及交易匹配阶段
 // ================================================
 
 const phase = computed(() => {
+  if (acceptedTrade.value) {
+    return 'COMPLETED'
+  }
+
   const data = reservation.value
 
   if (!data || !data.roundId) {
@@ -221,7 +284,7 @@ const phaseLabel = computed(() => {
       return '交易匹配中'
 
     case 'COMPLETED':
-      return '预约轮次已完成'
+      return '交易匹配已完成'
 
     case 'CANCELLED':
       return '预约轮次已结束'
@@ -245,6 +308,9 @@ const countdownLabel = computed(() => {
     case 'FROZEN':
       return '卖家响应剩余'
 
+    case 'MATCHING':
+      return '整体交易匹配剩余'
+
     default:
       return ''
   }
@@ -259,14 +325,23 @@ const countdown = computed(() => {
 
   switch (phase.value) {
     case 'PRIORITY':
-      return formatCountdown(data.priorityEndsAt)
+      return formatCountdown(
+        data.priorityEndsAt,
+      )
 
     case 'COOLING':
-      return formatCountdown(data.coolingEndsAt)
+      return formatCountdown(
+        data.coolingEndsAt,
+      )
 
     case 'FROZEN':
       return formatCountdown(
         data.sellerResponseDeadline,
+      )
+
+    case 'MATCHING':
+      return formatCountdown(
+        data.matchingDeadline,
       )
 
     default:
@@ -290,14 +365,21 @@ const reservationStatusLabel = computed(() => {
 const showQueuePosition = computed(() => {
   const data = reservation.value
 
+  if (!data || isSeller.value) {
+    return false
+  }
+
+  const validCandidate =
+    data.reservationStatus === 'ACTIVE' ||
+    data.reservationStatus === 'INVITED'
+
   return (
-    !!data &&
-    !isSeller.value &&
-    data.reservationStatus === 'ACTIVE' &&
+    validCandidate &&
     (
       phase.value === 'PRIORITY' ||
       phase.value === 'COOLING' ||
-      phase.value === 'FROZEN'
+      phase.value === 'FROZEN' ||
+      phase.value === 'MATCHING'
     )
   )
 })
@@ -332,6 +414,22 @@ const queuePositionLabel = computed(() => {
   return `第 ${data.queuePosition} 位`
 })
 
+const firstCandidateDescription =
+  computed(() => {
+    if (
+      reservation.value?.reservationStatus
+      === 'INVITED'
+    ) {
+      return '你已收到交易邀请，请在规定时间内响应。'
+    }
+
+    if (phase.value === 'MATCHING') {
+      return '当前处于第一候选位置，等待邀请状态同步。'
+    }
+
+    return '当前处于第一候选位置，等待卖家后续响应。'
+  })
+
 const queueDescription = computed(() => {
   if (waitingForFirstDraw.value) {
     return '优先期已结束，正在等待首次抽签结果同步。'
@@ -346,6 +444,19 @@ const queueDescription = computed(() => {
 
     case 'FROZEN':
       return '停止接受新预约，其他买家退出时排名依次顺延。'
+
+    case 'MATCHING':
+      if (
+        reservation.value?.reservationStatus
+        === 'INVITED'
+      ) {
+        return '接受邀请后将建立正式交易。'
+      }
+
+      return (
+        '当前匹配队列已冻结。' +
+        '若前面的候选买家退出，排名将依次顺延。'
+      )
 
     default:
       return ''
@@ -382,6 +493,66 @@ const drawVersionLabel = computed(() => {
 })
 
 // ================================================
+// 交易邀请状态及倒计时
+// ================================================
+
+const hasInvitation = computed(() => {
+  return (
+    !isSeller.value &&
+    phase.value === 'MATCHING' &&
+    reservation.value?.reservationStatus
+      === 'INVITED'
+  )
+})
+
+const invitationExpired = computed(() => {
+  const data = reservation.value
+
+  if (!data) {
+    return true
+  }
+
+  return (
+    !isBeforeDeadline(data.invitationDeadline) ||
+    !isBeforeDeadline(data.matchingDeadline)
+  )
+})
+
+const invitationCountdown = computed(() => {
+  const data = reservation.value
+
+  if (!data) {
+    return '--:--'
+  }
+
+  const invitationDeadline =
+    parseServerTime(
+      data.invitationDeadline,
+    )
+
+  const matchingDeadline =
+    parseServerTime(
+      data.matchingDeadline,
+    )
+
+  if (
+    invitationDeadline === null ||
+    matchingDeadline === null
+  ) {
+    return '--:--'
+  }
+
+  const effectiveDeadline = Math.min(
+    invitationDeadline,
+    matchingDeadline,
+  )
+
+  return formatCountdown(
+    new Date(effectiveDeadline).toISOString(),
+  )
+})
+
+// ================================================
 // 操作权限
 // ================================================
 
@@ -406,12 +577,55 @@ const canCancel = computed(() => {
     !isSeller.value &&
     data?.canCancel === true &&
     data.reservationId !== null &&
+    isBeforeDeadline(
+      data.sellerResponseDeadline,
+    ) &&
     (
       phase.value === 'PRIORITY' ||
       phase.value === 'COOLING' ||
       phase.value === 'FROZEN'
     )
   )
+})
+
+const canStartMatching = computed(() => {
+  const data = reservation.value
+
+  return (
+    authStore.isAuthenticated &&
+    isSeller.value &&
+    data?.canStartMatching === true &&
+    data.roundId !== null &&
+    data.activeReservationCount > 0 &&
+    isBeforeDeadline(
+      data.sellerResponseDeadline,
+    ) &&
+    (
+      phase.value === 'PRIORITY' ||
+      phase.value === 'COOLING' ||
+      phase.value === 'FROZEN'
+    )
+  )
+})
+
+const canRespond = computed(() => {
+  const data = reservation.value
+
+  return (
+    authStore.isAuthenticated &&
+    !isSeller.value &&
+    data?.canRespond === true &&
+    data.roundId !== null &&
+    data.reservationId !== null &&
+    hasInvitation.value &&
+    !invitationExpired.value
+  )
+})
+
+const refreshInterval = computed(() => {
+  return phase.value === 'MATCHING'
+    ? MATCHING_REFRESH_INTERVAL
+    : NORMAL_REFRESH_INTERVAL
 })
 
 // ================================================
@@ -451,11 +665,14 @@ function handleError(
 // 查询并同步预约状态
 // ================================================
 
-async function refreshReservation() {
+async function refreshReservation(
+  preserveError = false,
+) {
   if (
     !authStore.isAuthenticated ||
     loading.value ||
-    submitting.value
+    submitting.value ||
+    acceptedTrade.value !== null
   ) {
     return
   }
@@ -463,7 +680,10 @@ async function refreshReservation() {
   const version = ++requestVersion
 
   loading.value = true
-  errorMessage.value = ''
+
+  if (!preserveError) {
+    errorMessage.value = ''
+  }
 
   try {
     const result = await getReservation(
@@ -566,7 +786,6 @@ async function handleCancel() {
     return
   }
 
-  // 保存用户当前正在操作的预约ID。
   const reservationId =
     reservation.value?.reservationId
 
@@ -628,15 +847,190 @@ async function handleCancel() {
 }
 
 // ================================================
-// 登录身份与组件生命周期
+// 卖家发起交易匹配
+// ================================================
+
+async function handleStartMatching() {
+  if (
+    submitting.value ||
+    loading.value ||
+    !canStartMatching.value
+  ) {
+    return
+  }
+
+  const roundId =
+    reservation.value?.roundId
+
+  if (roundId == null) {
+    return
+  }
+
+  const confirmed = window.confirm(
+    '确认开始交易匹配？' +
+    '开始后将冻结候补队列，停止接受新预约，' +
+    '并向第一候选买家发出交易邀请。',
+  )
+
+  if (!confirmed) {
+    return
+  }
+
+  const version = ++requestVersion
+
+  submitting.value = true
+  successMessage.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result = await startMatching(
+      props.productId,
+      roundId,
+    )
+
+    if (version !== requestVersion) {
+      return
+    }
+
+    syncServerTime(result.serverTime)
+
+    successMessage.value =
+      '交易匹配已开始，已向第一候选买家发出邀请。'
+  } catch (error) {
+    if (version !== requestVersion) {
+      return
+    }
+
+    handleError(
+      error,
+      '发起交易匹配失败，请刷新后重试',
+    )
+  } finally {
+    if (version === requestVersion) {
+      submitting.value = false
+
+      await refreshReservation(true)
+    }
+  }
+}
+
+// ================================================
+// 买家接受或拒绝交易邀请
+// ================================================
+
+async function handleDecision(
+  action: 'accept' | 'decline',
+) {
+  if (
+    submitting.value ||
+    loading.value ||
+    !canRespond.value
+  ) {
+    return
+  }
+
+  const data = reservation.value
+
+  if (
+    !data ||
+    data.roundId === null ||
+    data.reservationId === null
+  ) {
+    return
+  }
+
+  const confirmed = window.confirm(
+    action === 'accept'
+      ? '确认接受交易邀请？接受后将建立正式交易。'
+      : '确认拒绝交易邀请？拒绝后将退出本轮候补队列。',
+  )
+
+  if (!confirmed) {
+    return
+  }
+
+  const version = ++requestVersion
+
+  submitting.value = true
+  successMessage.value = ''
+  errorMessage.value = ''
+
+  try {
+    const result =
+      action === 'accept'
+        ? await acceptInvitation(
+            props.productId,
+            data.roundId,
+            data.reservationId,
+          )
+        : await declineInvitation(
+            props.productId,
+            data.roundId,
+            data.reservationId,
+          )
+
+    if (version !== requestVersion) {
+      return
+    }
+
+    syncServerTime(result.serverTime)
+
+    if (action === 'accept') {
+      acceptedTrade.value = result
+
+      successMessage.value =
+        '你已接受交易邀请，正式交易建立成功。'
+
+    } else if (
+      result.roundStatus === 'CANCELLED'
+    ) {
+      successMessage.value =
+        '已拒绝交易邀请，本轮交易匹配已结束。'
+
+    } else {
+      successMessage.value =
+        '已拒绝交易邀请，你已退出本轮候补队列。'
+    }
+  } catch (error) {
+    if (version !== requestVersion) {
+      return
+    }
+
+    handleError(
+      error,
+      action === 'accept'
+        ? '接受交易邀请失败，请刷新后重试'
+        : '拒绝交易邀请失败，请刷新后重试',
+    )
+  } finally {
+    if (version === requestVersion) {
+      submitting.value = false
+
+      // 成功接受后，商品已进入 TRADING。
+      // 暂时保留正式交易响应，避免被普通预约查询覆盖。
+      if (acceptedTrade.value === null) {
+        await refreshReservation(true)
+      }
+    }
+  }
+}
+
+// ================================================
+// 登录身份、商品变化与组件生命周期
 // ================================================
 
 watch(
-  () => authStore.user?.id,
+  [
+    () => authStore.user?.id,
+    () => props.productId,
+    () => props.sellerId,
+  ],
   () => {
     requestVersion++
 
     reservation.value = null
+    acceptedTrade.value = null
+
     loading.value = false
     submitting.value = false
 
@@ -659,12 +1053,13 @@ onMounted(async () => {
     currentTime.value =
       Date.now() + serverOffset
 
-    // 每15秒同步一次真实预约状态。
     if (
       authStore.isAuthenticated &&
       !loading.value &&
       !submitting.value &&
-      Date.now() - lastRefreshAt >= 15000
+      acceptedTrade.value === null &&
+      Date.now() - lastRefreshAt
+        >= refreshInterval.value
     ) {
       void refreshReservation()
     }
@@ -693,14 +1088,17 @@ onUnmounted(() => {
 <template>
   <section class="reservation-panel">
     <div class="panel-heading">
-      <h2>商品预约</h2>
+      <h2>商品预约与交易</h2>
 
       <button
-        v-if="authStore.isAuthenticated"
+        v-if="
+          authStore.isAuthenticated &&
+          !acceptedTrade
+        "
         type="button"
         class="refresh-button"
         :disabled="loading || submitting"
-        @click="refreshReservation"
+        @click="refreshReservation()"
       >
         {{ loading ? '刷新中...' : '刷新状态' }}
       </button>
@@ -740,6 +1138,59 @@ onUnmounted(() => {
       </RouterLink>
     </div>
 
+    <!-- 正式交易建立成功 -->
+    <template v-else-if="acceptedTrade">
+      <div class="trade-success-panel">
+        <h3>正式交易已建立</h3>
+
+        <p>
+          你已成功接受交易邀请，
+          商品已进入交易履约阶段。
+        </p>
+
+        <div class="trade-info-row">
+          <span>交易编号</span>
+
+          <strong>
+            #{{ acceptedTrade.tradeId }}
+          </strong>
+        </div>
+
+        <div class="trade-info-row">
+          <span>交易状态</span>
+          <strong>履约中</strong>
+        </div>
+
+        <div class="trade-info-row">
+          <span>履约截止时间</span>
+
+          <strong>
+            {{
+              formatServerDate(
+                acceptedTrade.fulfillmentDeadline,
+              )
+            }}
+          </strong>
+        </div>
+
+        <p class="trade-timezone">
+          以上时间均为北京时间。
+        </p>
+      </div>
+
+      <div class="notice">
+        正式交易已经创建。
+        交易详情查询及履约操作将在后续阶段接入。
+      </div>
+
+      <RouterLink
+        to="/products"
+        class="primary-button"
+      >
+        返回商品列表
+      </RouterLink>
+    </template>
+
     <p
       v-else-if="loading && !reservation"
       class="notice"
@@ -748,6 +1199,7 @@ onUnmounted(() => {
     </p>
 
     <template v-else-if="reservation">
+      <!-- 预约轮次及匹配状态 -->
       <div class="round-status">
         <span class="phase-label">
           {{ phaseLabel }}
@@ -755,10 +1207,11 @@ onUnmounted(() => {
 
         <span class="buyer-count">
           当前 {{ reservation.activeReservationCount }}
-          人预约
+          人{{ phase === 'MATCHING' ? '候选' : '预约' }}
         </span>
       </div>
 
+      <!-- 普通预约或整体匹配倒计时 -->
       <div
         v-if="countdownLabel"
         class="countdown-panel"
@@ -768,6 +1221,7 @@ onUnmounted(() => {
         <strong>{{ countdown }}</strong>
       </div>
 
+      <!-- 当前用户自己的预约状态 -->
       <div
         v-if="reservationStatusLabel"
         class="personal-status"
@@ -809,7 +1263,7 @@ onUnmounted(() => {
           "
           class="first-candidate"
         >
-          当前处于第一候选位置，等待卖家后续响应。
+          {{ firstCandidateDescription }}
         </p>
 
         <p class="queue-description">
@@ -827,6 +1281,86 @@ onUnmounted(() => {
         <strong>{{ drawVersionLabel }}</strong>
       </div>
 
+      <!-- 买家的交易邀请 -->
+      <div
+        v-if="hasInvitation"
+        class="invitation-panel"
+        :class="{
+          'invitation-expired': invitationExpired,
+        }"
+      >
+        <h3>
+          {{
+            invitationExpired
+              ? '交易邀请已到期'
+              : '你收到了交易邀请'
+          }}
+        </h3>
+
+        <p v-if="!invitationExpired">
+          卖家已经开始交易匹配。
+          请在规定时间内接受或拒绝邀请。
+        </p>
+
+        <p v-else>
+          当前邀请响应期限已经结束，
+          正在等待服务器更新匹配状态。
+        </p>
+
+        <div class="invitation-countdown">
+          <span>邀请响应剩余</span>
+
+          <strong>
+            {{ invitationCountdown }}
+          </strong>
+        </div>
+
+        <div class="invitation-time">
+          <span>收到邀请时间</span>
+
+          <span>
+            {{
+              formatServerDate(
+                reservation.invitedAt,
+              )
+            }}
+          </span>
+        </div>
+
+        <div class="invitation-actions">
+          <button
+            type="button"
+            class="accept-button"
+            :disabled="
+              loading ||
+              submitting ||
+              !canRespond
+            "
+            @click="handleDecision('accept')"
+          >
+            {{
+              submitting
+                ? '处理中...'
+                : '接受邀请'
+            }}
+          </button>
+
+          <button
+            type="button"
+            class="cancel-button"
+            :disabled="
+              loading ||
+              submitting ||
+              !canRespond
+            "
+            @click="handleDecision('decline')"
+          >
+            拒绝邀请
+          </button>
+        </div>
+      </div>
+
+      <!-- 操作结果提示 -->
       <p
         v-if="successMessage"
         class="message success-message"
@@ -835,13 +1369,40 @@ onUnmounted(() => {
         {{ successMessage }}
       </p>
 
+      <!-- 卖家操作 -->
       <template v-if="isSeller">
-        <div class="notice">
-          这是你发布的商品，你可以查看预约人数
-          和当前抽签版本，但不能参与自己的商品预约。
+        <button
+          v-if="canStartMatching"
+          type="button"
+          class="primary-button"
+          :disabled="loading || submitting"
+          @click="handleStartMatching"
+        >
+          {{
+            submitting
+              ? '处理中...'
+              : '发起交易匹配'
+          }}
+        </button>
+
+        <div
+          v-if="phase === 'MATCHING'"
+          class="notice"
+        >
+          交易匹配正在进行。
+          系统会依次邀请候选买家，
+          买家拒绝或超时后自动递补，
+          无需你手动操作。
+        </div>
+
+        <div v-else class="notice">
+          这是你发布的商品。
+          有有效预约且未超过卖家响应期限时，
+          可以主动发起交易匹配。
         </div>
       </template>
 
+      <!-- 买家操作 -->
       <template v-else>
         <button
           v-if="canReserve"
@@ -863,14 +1424,31 @@ onUnmounted(() => {
           {{ submitting ? '处理中...' : '取消预约' }}
         </button>
 
-        <div v-else class="notice">
+        <div
+          v-else-if="
+            phase === 'MATCHING' &&
+            reservation.reservationStatus === 'ACTIVE'
+          "
+          class="notice"
+        >
+          当前正在等待前面的候选买家响应。
+          若轮到你，页面将自动显示交易邀请。
+        </div>
+
+        <div
+          v-else-if="!hasInvitation"
+          class="notice"
+        >
           当前暂不可发起预约或取消操作。
         </div>
       </template>
     </template>
 
-    <div class="rules">
-      <h3>预约规则</h3>
+    <div
+      v-if="!acceptedTrade"
+      class="rules"
+    >
+      <h3>预约与交易规则</h3>
 
       <ul>
         <li>
@@ -898,7 +1476,7 @@ onUnmounted(() => {
         </li>
 
         <li>
-          30分钟预约期结束后冻结候补队列，
+          预约期结束或卖家主动发起交易匹配后，
           停止接受新预约。
         </li>
 
@@ -910,16 +1488,30 @@ onUnmounted(() => {
           取消后不能重新加入同一轮预约，
           且10分钟内不能再次预约该商品。
         </li>
+
+        <li>
+          卖家应在首次预约后60分钟内发起交易匹配。
+        </li>
+
+        <li>
+          整体交易匹配期为60分钟，
+          每次买家邀请响应期最多15分钟。
+        </li>
+
+        <li>
+          买家拒绝或超时后自动邀请下一位候选买家，
+          不重新抽签，也不延长整体匹配期限。
+        </li>
+
+        <li>
+          买家接受邀请后建立正式交易，
+          初始履约期限为72小时。
+        </li>
       </ul>
     </div>
 
-    <p class="development-note">
-      当前已支持动态抽签及候补队列。
-      卖家交易邀请、响应超时处理将在后续版本开放。
-    </p>
-
     <p class="privacy-note">
-      卖家联系方式将在正式建立订单后开放。
+      交易双方联系方式及履约管理功能将在后续阶段开放。
     </p>
   </section>
 </template>
@@ -1078,8 +1670,127 @@ onUnmounted(() => {
   font-weight: 650;
 }
 
+/* 交易邀请 */
+
+.invitation-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid #b7e0c5;
+  border-radius: 10px;
+  background: #f0fdf4;
+}
+
+.invitation-panel h3 {
+  margin: 0;
+  color: #16803c;
+  font-size: 16px;
+}
+
+.invitation-panel p {
+  margin: 0;
+  color: #52745e;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.invitation-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  background: white;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.invitation-countdown strong {
+  color: #16803c;
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+.invitation-time {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.invitation-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.invitation-expired {
+  border-color: #f0c6c6;
+  background: #fef2f2;
+}
+
+.invitation-expired h3,
+.invitation-expired p,
+.invitation-expired .invitation-countdown strong {
+  color: #b91c1c;
+}
+
+/* 正式交易建立成功 */
+
+.trade-success-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #b7e0c5;
+  border-radius: 10px;
+  background: #f0fdf4;
+}
+
+.trade-success-panel h3 {
+  margin: 0;
+  color: #16803c;
+  font-size: 18px;
+}
+
+.trade-success-panel p {
+  margin: 0;
+  color: #52745e;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.trade-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: white;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.trade-info-row strong {
+  color: #166534;
+}
+
+.trade-success-panel .trade-timezone {
+  font-size: 12px;
+  color: #64748b;
+}
+
+/* 操作按钮 */
+
 .primary-button,
-.cancel-button {
+.cancel-button,
+.accept-button {
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -1102,6 +1813,15 @@ onUnmounted(() => {
   background: #3458c8;
 }
 
+.accept-button {
+  background: #16803c;
+  color: white;
+}
+
+.accept-button:hover {
+  background: #166534;
+}
+
 .cancel-button {
   border-color: #f0c6c6;
   background: white;
@@ -1115,7 +1835,6 @@ button:disabled {
 
 .guest-panel p,
 .notice,
-.development-note,
 .privacy-note {
   margin: 0;
   color: #64748b;
@@ -1168,10 +1887,6 @@ button:disabled {
 .success-message {
   background: #ecfdf3;
   color: #16803c;
-}
-
-.development-note {
-  font-size: 12px;
 }
 
 .privacy-note {

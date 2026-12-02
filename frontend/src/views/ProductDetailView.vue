@@ -1,32 +1,68 @@
-
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import {
+  ref,
+  watch,
+  onMounted,
+  onUnmounted,
+} from 'vue'
+
 import { useRoute } from 'vue-router'
 import axios from 'axios'
+
+import { useAuthStore } from '../stores/auth'
 
 import {
   getProductById,
   getProductImages,
 } from '../api/products'
 
+import {
+  getMyActiveTrade,
+  getTradingProduct,
+} from '../api/trades'
+
 import type {
   Product,
   ProductImage,
 } from '../api/products'
 
+import type {
+  TradeDetailResponse,
+} from '../api/trades'
+
 import ReservationPanel
   from '../components/ReservationPanel.vue'
 
+import TradeDetailPanel
+  from '../components/TradeDetailPanel.vue'
+
 const route = useRoute()
+const authStore = useAuthStore()
 
 const product = ref<Product | null>(null)
+
+const trade =
+  ref<TradeDetailResponse | null>(null)
+
 const images = ref<ProductImage[]>([])
-const activeImageId = ref<number | null>(null)
+
+const activeImageId =
+  ref<number | null>(null)
 
 const loading = ref(true)
+const refreshing = ref(false)
+
 const errorMessage = ref('')
 
 let requestVersion = 0
+
+let timer: number | undefined
+
+const REFRESH_INTERVAL = 5000
+
+// ================================================
+// 格式化工具
+// ================================================
 
 function formatPrice(
   price: number | string,
@@ -45,110 +81,344 @@ function formatDate(
     return '暂无时间信息'
   }
 
-  const parsed = new Date(date)
+  const hasTimezone =
+    /(?:Z|[+-]\d{2}:\d{2})$/.test(date)
+
+  const parsed = new Date(
+    hasTimezone ? date : `${date}+08:00`,
+  )
 
   if (Number.isNaN(parsed.getTime())) {
     return '暂无时间信息'
   }
 
-  return parsed.toLocaleString('zh-CN')
+  return parsed.toLocaleString(
+    'zh-CN',
+    {
+      timeZone: 'Asia/Shanghai',
+      hour12: false,
+    },
+  )
 }
 
-async function loadProduct() {
-  const currentRequest = ++requestVersion
+function isHttpStatus(
+  error: unknown,
+  status: number,
+): boolean {
+  return (
+    axios.isAxiosError(error) &&
+    error.response?.status === status
+  )
+}
 
+// ================================================
+// 清除当前页面资源
+// ================================================
+
+function clearProductData() {
   product.value = null
+  trade.value = null
+
   images.value = []
   activeImageId.value = null
+}
 
-  loading.value = true
-  errorMessage.value = ''
+// ================================================
+// 解析路由中的商品 ID
+// ================================================
 
+function getProductId(): number | null {
   const rawId = route.params.id
 
   if (
     typeof rawId !== 'string' ||
     !/^[1-9]\d*$/.test(rawId)
   ) {
-    errorMessage.value = '商品 ID 不合法'
-    loading.value = false
-    return
+    return null
   }
 
   const id = Number(rawId)
 
-  if (!Number.isSafeInteger(id)) {
+  return Number.isSafeInteger(id)
+    ? id
+    : null
+}
+
+// ================================================
+// 查询公开商品或当前用户参与交易的商品
+// ================================================
+
+interface ProductPageData {
+  product: Product
+  trade: TradeDetailResponse | null
+}
+
+async function fetchPageData(
+  id: number,
+): Promise<ProductPageData> {
+  try {
+    const publicProduct =
+      await getProductById(id)
+
+    return {
+      product: publicProduct,
+      trade: null,
+    }
+  } catch (error) {
+    // 只有公开商品查询返回404时，
+    // 才尝试访问正式交易商品。
+    if (
+      !isHttpStatus(error, 404) ||
+      !authStore.isAuthenticated
+    ) {
+      throw error
+    }
+
+    const myTrade =
+      await getMyActiveTrade(id)
+
+    // 当前用户不是正式交易参与者。
+    if (myTrade === null) {
+      throw error
+    }
+
+    const tradingProduct =
+      await getTradingProduct(id)
+
+    if (
+      tradingProduct.id !== myTrade.productId ||
+      tradingProduct.status !== 'TRADING'
+    ) {
+      throw new Error(
+        '交易与商品状态不一致',
+      )
+    }
+
+    return {
+      product: tradingProduct,
+      trade: myTrade,
+    }
+  }
+}
+
+// ================================================
+// 图片查询
+// ================================================
+
+async function loadImages(
+  productId: number,
+  version: number,
+) {
+  try {
+    const result =
+      await getProductImages(productId)
+
+    if (version !== requestVersion) {
+      return
+    }
+
+    images.value = [...result].sort(
+      (a, b) =>
+        a.displayOrder - b.displayOrder,
+    )
+
+    const currentImageExists =
+      images.value.some(
+        (image) =>
+          image.id === activeImageId.value,
+      )
+
+    if (!currentImageExists) {
+      activeImageId.value =
+        images.value[0]?.id ?? null
+    }
+  } catch (error) {
+    if (version !== requestVersion) {
+      return
+    }
+
+    images.value = []
+    activeImageId.value = null
+
+    console.warn(
+      '商品图片加载失败',
+      error,
+    )
+  }
+}
+
+// ================================================
+// 加载或后台刷新商品详情
+// ================================================
+
+async function loadProduct(
+  background = false,
+) {
+  if (
+    background &&
+    (loading.value || refreshing.value)
+  ) {
+    return
+  }
+
+  const version = ++requestVersion
+
+  if (background) {
+    refreshing.value = true
+  } else {
+    loading.value = true
+    refreshing.value = false
+
+    errorMessage.value = ''
+
+    clearProductData()
+  }
+
+  const id = getProductId()
+
+  if (id === null) {
     errorMessage.value = '商品 ID 不合法'
+
     loading.value = false
+    refreshing.value = false
+
     return
   }
 
   try {
-    const result = await getProductById(id)
+    const result =
+      await fetchPageData(id)
 
-    if (currentRequest !== requestVersion) {
+    if (version !== requestVersion) {
       return
     }
 
-    product.value = result
+    const shouldLoadImages =
+      product.value === null ||
+      product.value.id !== result.product.id ||
+      product.value.status !== result.product.status ||
+      product.value.version !== result.product.version
 
-    try {
-      const imageResult =
-        await getProductImages(id)
+    product.value = result.product
+    trade.value = result.trade
 
-      if (currentRequest !== requestVersion) {
-        return
-      }
+    errorMessage.value = ''
 
-      images.value = [...imageResult].sort(
-        (a, b) =>
-          a.displayOrder - b.displayOrder,
-      )
-
-      activeImageId.value =
-        images.value[0]?.id ?? null
-    } catch (imageError) {
-      console.warn(
-        '商品图片加载失败',
-        imageError,
-      )
+    if (shouldLoadImages) {
+      await loadImages(id, version)
     }
   } catch (error) {
-    if (currentRequest !== requestVersion) {
+    if (version !== requestVersion) {
       return
     }
 
+    const unavailable =
+      isHttpStatus(error, 401) ||
+      isHttpStatus(error, 403) ||
+      isHttpStatus(error, 404)
+
+    // 普通网络错误不立即清除原有公开页面。
+    // 但非公开交易页面失去验证时，停止展示。
     if (
-      axios.isAxiosError(error) &&
-      error.response?.status === 404
+      background &&
+      !unavailable &&
+      product.value?.status === 'PUBLISHED'
     ) {
+      console.warn(
+        '商品状态刷新失败',
+        error,
+      )
+
+      return
+    }
+
+    clearProductData()
+
+    if (unavailable) {
       errorMessage.value =
-        '商品不存在或尚未发布'
+        '商品不存在、已停止公开展示或当前用户无权访问'
     } else if (axios.isAxiosError(error)) {
+      const message =
+        error.response?.data?.message
+
       errorMessage.value =
-        error.response?.data?.message ||
-        '商品加载失败，请稍后重试'
+        typeof message === 'string'
+          ? message
+          : '商品加载失败，请稍后重试'
     } else {
       errorMessage.value =
         '商品加载失败，请稍后重试'
     }
   } finally {
-    if (currentRequest === requestVersion) {
+    if (version === requestVersion) {
       loading.value = false
+      refreshing.value = false
     }
   }
 }
 
+// ================================================
+// 监听商品 ID 与登录身份变化
+// ================================================
+
 watch(
-  () => route.params.id,
+  [
+    () => route.params.id,
+    () => authStore.user?.id,
+    () => authStore.initialized,
+  ],
   () => {
+    // 身份初始化完成前，不查询非公开资源。
+    if (!authStore.initialized) {
+      requestVersion++
+
+      clearProductData()
+
+      loading.value = true
+
+      return
+    }
+
     void loadProduct()
   },
   { immediate: true },
 )
 
+// ================================================
+// 生命周期及后台状态轮询
+// ================================================
+
+onMounted(async () => {
+  timer = window.setInterval(() => {
+    if (
+      !authStore.initialized ||
+      loading.value ||
+      refreshing.value ||
+      product.value === null
+    ) {
+      return
+    }
+
+    void loadProduct(true)
+  }, REFRESH_INTERVAL)
+
+  if (!authStore.initialized) {
+    try {
+      await authStore.fetchCurrentUser()
+    } catch {
+      // 身份查询失败时仍允许查询公开商品。
+      // 非公开交易商品必须经过后端授权。
+      console.warn('登录状态查询失败')
+    }
+  }
+})
+
 onUnmounted(() => {
   requestVersion++
+
+  if (timer !== undefined) {
+    window.clearInterval(timer)
+  }
 })
 </script>
 
@@ -158,7 +428,6 @@ onUnmounted(() => {
       <header class="header">
         <RouterLink to="/" class="brand">
           <span class="brand-icon">C</span>
-
           <span>CampusTrade</span>
         </RouterLink>
 
@@ -190,7 +459,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="retry"
-          @click="loadProduct"
+          @click="loadProduct()"
         >
           重新加载
         </button>
@@ -267,14 +536,27 @@ onUnmounted(() => {
           </section>
 
           <section class="information-card">
-            <span class="status-badge">
-              在售商品
+            <span
+              class="status-badge"
+              :class="{
+                trading: product.status === 'TRADING',
+              }"
+            >
+              {{
+                product.status === 'TRADING'
+                  ? '交易履约中'
+                  : '在售商品'
+              }}
             </span>
 
             <h1>{{ product.title }}</h1>
 
             <p class="price">
-              {{ formatPrice(product.price) }}
+              {{
+                formatPrice(
+                  trade?.price ?? product.price,
+                )
+              }}
             </p>
 
             <div class="information-grid">
@@ -298,7 +580,7 @@ onUnmounted(() => {
               </div>
 
               <div>
-                <span>发布时间</span>
+                <span>创建时间</span>
 
                 <strong>
                   {{ formatDate(product.createdAt) }}
@@ -312,7 +594,17 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <!-- 正式交易阶段 -->
+            <TradeDetailPanel
+              v-if="trade && authStore.user"
+              :key="trade.tradeId"
+              :trade="trade"
+              :current-user-id="authStore.user.id"
+            />
+
+            <!-- 普通预约及交易匹配阶段 -->
             <ReservationPanel
+              v-else-if="product.status === 'PUBLISHED'"
               :key="product.id"
               :product-id="product.id"
               :seller-id="product.sellerId"
@@ -492,6 +784,11 @@ onUnmounted(() => {
   color: #16803c;
   font-size: 12px;
   font-weight: 650;
+}
+
+.status-badge.trading {
+  background: #eaf0ff;
+  color: #4169e1;
 }
 
 .information-card h1 {

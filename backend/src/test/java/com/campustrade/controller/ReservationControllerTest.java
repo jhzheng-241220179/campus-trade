@@ -111,7 +111,12 @@ class ReservationControllerTest {
                 false,
                 active,
                 now,
-                2
+                2,
+                null,
+                null,
+                null,
+                false,
+                false
         );
     }
 
