@@ -94,4 +94,31 @@ public interface TradeMapper {
             keyProperty = "id"
     )
     int insert(Trade trade);
+        // 查询正式交易对方当前设置的联系方式。
+    @Select("""
+            SELECT contact_type AS contactType,
+                   contact_value AS contactValue
+            FROM users
+            WHERE id = #{userId}
+              AND status = 'ACTIVE'
+              AND email_verified = TRUE
+            """)
+    com.campustrade.dto.ContactResponse findContactByUserId(
+            @Param("userId") Long userId
+    );
+        // 更新交易双方的履约确认信息及交易状态。
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE trades
+            SET seller_confirmed_at = #{trade.sellerConfirmedAt},
+                buyer_confirmed_at = #{trade.buyerConfirmedAt},
+                completed_at = #{trade.completedAt},
+                status = #{trade.status},
+                version = version + 1
+            WHERE id = #{trade.id}
+              AND status = 'IN_PROGRESS'
+              AND version = #{trade.version}
+            """)
+    int updateFulfillmentConfirmation(
+            @Param("trade") Trade trade
+    );
 }

@@ -121,4 +121,37 @@ public class Trade {
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
     }
+        private LocalDateTime sellerConfirmedAt;
+    private LocalDateTime buyerConfirmedAt;
+    private LocalDateTime completedAt;
+
+    public LocalDateTime getSellerConfirmedAt() {
+        return sellerConfirmedAt;
+    }
+
+    public void setSellerConfirmedAt(
+            LocalDateTime sellerConfirmedAt
+    ) {
+        this.sellerConfirmedAt = sellerConfirmedAt;
+    }
+
+    public LocalDateTime getBuyerConfirmedAt() {
+        return buyerConfirmedAt;
+    }
+
+    public void setBuyerConfirmedAt(
+            LocalDateTime buyerConfirmedAt
+    ) {
+        this.buyerConfirmedAt = buyerConfirmedAt;
+    }
+
+    public LocalDateTime getCompletedAt() {
+        return completedAt;
+    }
+
+    public void setCompletedAt(
+            LocalDateTime completedAt
+    ) {
+        this.completedAt = completedAt;
+    }
 }

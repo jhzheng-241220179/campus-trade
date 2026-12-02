@@ -134,4 +134,18 @@ public interface ProductMapper {
             @Param("sellerId") Long sellerId,
             @Param("version") Integer version
     );
+        @Update("""
+            UPDATE products
+            SET status = 'SOLD',
+                version = version + 1
+            WHERE id = #{id}
+              AND seller_id = #{sellerId}
+              AND status = 'TRADING'
+              AND version = #{version}
+            """)
+    int markProductSold(
+            @Param("id") Long id,
+            @Param("sellerId") Long sellerId,
+            @Param("version") Integer version
+    );
 }

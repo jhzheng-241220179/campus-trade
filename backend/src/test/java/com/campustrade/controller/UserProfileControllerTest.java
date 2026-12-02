@@ -42,6 +42,39 @@ class UserProfileControllerTest {
 
     @MockitoBean
     private UserDetailsService userDetailsService;
+        @MockitoBean
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpAccountStatus() {
+
+        when(jdbcTemplate.query(
+                anyString(),
+                org.mockito.ArgumentMatchers
+                        .<org.springframework.jdbc.core.RowMapper<Object>>any(),
+                eq(EMAIL)
+        )).thenAnswer(invocation -> {
+
+            org.springframework.jdbc.core.RowMapper<?> mapper =
+                    invocation.getArgument(1);
+
+            java.sql.ResultSet rs =
+                    mock(java.sql.ResultSet.class);
+
+            when(rs.getString("status"))
+                    .thenReturn("ACTIVE");
+
+            when(rs.getString("role"))
+                    .thenReturn("USER");
+
+            when(rs.getBoolean("email_verified"))
+                    .thenReturn(true);
+
+            return java.util.List.of(
+                    mapper.mapRow(rs, 0)
+            );
+        });
+    }
 
     private CurrentUserResponse profile(String nickname) {
         return new CurrentUserResponse(

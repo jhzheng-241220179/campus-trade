@@ -26,14 +26,26 @@ public record TradeDetailResponse(
 
         LocalDateTime createdAt,
 
-        LocalDateTime serverTime
+        LocalDateTime serverTime,
+
+        String counterpartyContactType,
+
+        String counterpartyContactValue,
+
+        LocalDateTime sellerConfirmedAt,
+
+        LocalDateTime buyerConfirmedAt,
+
+        LocalDateTime completedAt
 
 ) {
 
     public static TradeDetailResponse from(
             Trade trade,
-            LocalDateTime serverTime
+            LocalDateTime serverTime,
+            ContactResponse counterpartyContact
     ) {
+
         return new TradeDetailResponse(
                 trade.getId(),
                 trade.getProductId(),
@@ -44,7 +56,19 @@ public record TradeDetailResponse(
                 trade.getStatus(),
                 trade.getFulfillmentDeadline(),
                 trade.getCreatedAt(),
-                serverTime
+                serverTime,
+
+                counterpartyContact == null
+                        ? null
+                        : counterpartyContact.contactType(),
+
+                counterpartyContact == null
+                        ? null
+                        : counterpartyContact.contactValue(),
+
+                trade.getSellerConfirmedAt(),
+                trade.getBuyerConfirmedAt(),
+                trade.getCompletedAt()
         );
     }
 }

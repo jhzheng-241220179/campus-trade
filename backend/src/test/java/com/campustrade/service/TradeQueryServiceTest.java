@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
 class TradeQueryServiceTest {
@@ -407,5 +408,254 @@ class TradeQueryServiceTest {
                 tradeMapper,
                 productMapper
         );
+    }
+        // =================================================
+    // Day 30: 交易对方联系方式授权查询
+    // =================================================
+
+    @Test
+    void sellerCanQueryBuyerContact() {
+
+        givenActiveTrade();
+
+        when(tradeMapper.findContactByUserId(
+                BUYER_ID
+        )).thenReturn(
+                new com.campustrade.dto.ContactResponse(
+                        "QQ",
+                        "123456789"
+                )
+        );
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertNotNull(result);
+
+        assertEquals(
+                "QQ",
+                result.counterpartyContactType()
+        );
+
+        assertEquals(
+                "123456789",
+                result.counterpartyContactValue()
+        );
+
+        verify(tradeMapper)
+                .findContactByUserId(BUYER_ID);
+
+        verify(tradeMapper, never())
+                .findContactByUserId(SELLER_ID);
+    }
+
+    @Test
+    void buyerCanQuerySellerContact() {
+
+        givenActiveTrade();
+
+        when(tradeMapper.findContactByUserId(
+                SELLER_ID
+        )).thenReturn(
+                new com.campustrade.dto.ContactResponse(
+                        "WECHAT",
+                        "campus_seller"
+                )
+        );
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertNotNull(result);
+
+        assertEquals(
+                "WECHAT",
+                result.counterpartyContactType()
+        );
+
+        assertEquals(
+                "campus_seller",
+                result.counterpartyContactValue()
+        );
+
+        verify(tradeMapper)
+                .findContactByUserId(SELLER_ID);
+
+        verify(tradeMapper, never())
+                .findContactByUserId(BUYER_ID);
+    }
+
+    @Test
+    void missingCounterpartyContactReturnsNullFields() {
+
+        givenActiveTrade();
+
+        when(tradeMapper.findContactByUserId(
+                SELLER_ID
+        )).thenReturn(null);
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertNotNull(result);
+
+        assertNull(
+                result.counterpartyContactType()
+        );
+
+        assertNull(
+                result.counterpartyContactValue()
+        );
+    }
+
+    @Test
+    void unrelatedUserCannotTriggerContactQuery() {
+
+        givenActiveTrade();
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        OTHER_USER_ID
+                );
+
+        assertNull(result);
+
+        verify(tradeMapper, never())
+                .findContactByUserId(anyLong());
+    }
+
+    @Test
+    void completedTradeDoesNotExposeContact() {
+
+        givenActiveTrade();
+
+        trade.setStatus(
+                TradeStatus.COMPLETED
+        );
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertNull(result);
+
+        verify(tradeMapper, never())
+                .findContactByUserId(anyLong());
+    }
+
+    @Test
+    void cancelledTradeDoesNotExposeContact() {
+
+        givenActiveTrade();
+
+        trade.setStatus(
+                TradeStatus.CANCELLED
+        );
+
+        TradeDetailResponse result =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        SELLER_ID
+                );
+
+        assertNull(result);
+
+        verify(tradeMapper, never())
+                .findContactByUserId(anyLong());
+    }
+
+    @Test
+    void inconsistentProductDoesNotExposeContact() {
+
+        givenActiveTrade();
+
+        product.setStatus("PUBLISHED");
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                )
+        );
+
+        verify(tradeMapper, never())
+                .findContactByUserId(anyLong());
+    }
+
+    @Test
+    void contactChangesAreReflectedInLaterQueries() {
+
+        givenActiveTrade();
+
+        when(tradeMapper.findContactByUserId(
+                SELLER_ID
+        )).thenReturn(
+                new com.campustrade.dto.ContactResponse(
+                        "QQ",
+                        "123456789"
+                ),
+                new com.campustrade.dto.ContactResponse(
+                        "EMAIL",
+                        "seller@example.com"
+                ),
+                null
+        );
+
+        TradeDetailResponse first =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertEquals(
+                "QQ",
+                first.counterpartyContactType()
+        );
+
+        TradeDetailResponse second =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertEquals(
+                "EMAIL",
+                second.counterpartyContactType()
+        );
+
+        assertEquals(
+                "seller@example.com",
+                second.counterpartyContactValue()
+        );
+
+        TradeDetailResponse third =
+                service.getMyActiveTrade(
+                        PRODUCT_ID,
+                        BUYER_ID
+                );
+
+        assertNull(
+                third.counterpartyContactType()
+        );
+
+        assertNull(
+                third.counterpartyContactValue()
+        );
+
+        verify(tradeMapper, times(3))
+                .findContactByUserId(SELLER_ID);
     }
 }

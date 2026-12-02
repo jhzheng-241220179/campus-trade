@@ -69,9 +69,23 @@ public class TradeQueryService {
             );
         }
 
+        // 当前用户已经通过交易参与者权限校验。
+        // 根据当前用户身份确定交易对方。
+        Long counterpartyId =
+                userId.equals(trade.getSellerId())
+                        ? trade.getBuyerId()
+                        : trade.getSellerId();
+
+        com.campustrade.dto.ContactResponse
+                counterpartyContact =
+                tradeMapper.findContactByUserId(
+                        counterpartyId
+                );
+
         return TradeDetailResponse.from(
                 trade,
-                now()
+                now(),
+                counterpartyContact
         );
     }
 
