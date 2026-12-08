@@ -885,15 +885,14 @@ def test_expired_confirmation(
     accounts
 ):
 
+    from test_reservation import wait_until
+
     trade_id = create_active_trade(
         connection,
         clients,
         product_id,
         accounts
     )
-
-    # 仅修改本次测试创建的交易。
-    # 同时调整创建时间，保证满足 V9 的期限约束。
 
     execute_update(
         connection,
@@ -910,16 +909,6 @@ def test_expired_confirmation(
         (trade_id, product_id)
     )
 
-    before = get_trade(
-        connection,
-        trade_id
-    )
-
-    product_before = get_product(
-        connection,
-        product_id
-    )
-
     confirm(
         clients["seller"],
         trade_id,
@@ -932,20 +921,27 @@ def test_expired_confirmation(
         expected_status=409
     )
 
+    trade = wait_until(
+        lambda: get_trade(connection, trade_id),
+        lambda row: row["status"] == "CANCELLED",
+        timeout=30
+    )
+
     check(
-        get_trade(
-            connection,
-            trade_id
-        ) == before,
+        trade["seller_confirmed_at"] is None
+        and trade["buyer_confirmed_at"] is None,
         "F11: Expired trade rejects new confirmations"
     )
 
     check(
-        get_product(
-            connection,
-            product_id
-        ) == product_before,
-        "F11: Expired confirmation made no product changes"
+        trade["cancellation_reason"] == "TIMEOUT",
+        "F11: Expired trade cancelled automatically"
+    )
+
+    check(
+        get_product(connection, product_id)["status"]
+        == "OFF_SHELF",
+        "F11: Expired product is OFF_SHELF"
     )
 
 

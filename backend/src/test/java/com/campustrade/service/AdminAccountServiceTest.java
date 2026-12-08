@@ -28,7 +28,8 @@ class AdminAccountServiceTest {
 
         service = new AdminAccountService(
                 jdbcTemplate,
-                lifecycle
+                lifecycle,
+                mock(TradeGovernanceService.class)
         );
     }
 

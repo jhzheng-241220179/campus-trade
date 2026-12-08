@@ -111,7 +111,7 @@ public interface ProductMapper {
                 version = version + 1
             WHERE id = #{id}
               AND seller_id = #{sellerId}
-              AND status = 'DRAFT'
+              AND status IN ('DRAFT', 'OFF_SHELF')
               AND version = #{version}
             """)
     int publishOwnedDraft(
@@ -144,6 +144,20 @@ public interface ProductMapper {
               AND version = #{version}
             """)
     int markProductSold(
+            @Param("id") Long id,
+            @Param("sellerId") Long sellerId,
+            @Param("version") Integer version
+    );
+        @Update("""
+            UPDATE products
+            SET status = 'OFF_SHELF',
+                version = version + 1
+            WHERE id = #{id}
+              AND seller_id = #{sellerId}
+              AND status = 'TRADING'
+              AND version = #{version}
+            """)
+    int offShelfTradingProduct(
             @Param("id") Long id,
             @Param("sellerId") Long sellerId,
             @Param("version") Integer version

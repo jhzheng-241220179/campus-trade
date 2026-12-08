@@ -37,7 +37,8 @@ class AdminProductServiceTest {
         service = new AdminProductService(
                 mapper,
                 jdbc,
-                lifecycle
+                lifecycle,
+                mock(TradeGovernanceService.class)
         );
     }
 

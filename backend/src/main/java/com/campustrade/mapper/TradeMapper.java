@@ -1,6 +1,6 @@
-
 package com.campustrade.mapper;
 
+import com.campustrade.dto.ContactResponse;
 import com.campustrade.model.Trade;
 
 import org.apache.ibatis.annotations.Insert;
@@ -8,11 +8,11 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface TradeMapper {
 
-    // 根据交易ID查询正式交易。
     @Select("""
             SELECT *
             FROM trades
@@ -22,7 +22,6 @@ public interface TradeMapper {
             @Param("id") Long id
     );
 
-    // 锁定指定正式交易。
     @Select("""
             SELECT *
             FROM trades
@@ -33,7 +32,6 @@ public interface TradeMapper {
             @Param("id") Long id
     );
 
-    // 根据预约轮次查询对应正式交易。
     @Select("""
             SELECT *
             FROM trades
@@ -43,7 +41,6 @@ public interface TradeMapper {
             @Param("roundId") Long roundId
     );
 
-    // 查询商品当前正在进行的正式交易。
     @Select("""
             SELECT *
             FROM trades
@@ -53,7 +50,6 @@ public interface TradeMapper {
             @Param("productId") Long productId
     );
 
-    // 查询并锁定商品当前正在进行的交易。
     @Select("""
             SELECT *
             FROM trades
@@ -64,7 +60,6 @@ public interface TradeMapper {
             @Param("productId") Long productId
     );
 
-    // 创建正式交易记录。
     @Insert("""
             INSERT INTO trades (
                 product_id,
@@ -94,7 +89,7 @@ public interface TradeMapper {
             keyProperty = "id"
     )
     int insert(Trade trade);
-        // 查询正式交易对方当前设置的联系方式。
+
     @Select("""
             SELECT contact_type AS contactType,
                    contact_value AS contactValue
@@ -103,22 +98,115 @@ public interface TradeMapper {
               AND status = 'ACTIVE'
               AND email_verified = TRUE
             """)
-    com.campustrade.dto.ContactResponse findContactByUserId(
+    ContactResponse findContactByUserId(
             @Param("userId") Long userId
     );
-        // 更新交易双方的履约确认信息及交易状态。
-    @org.apache.ibatis.annotations.Update("""
+
+    @Update("""
             UPDATE trades
             SET seller_confirmed_at = #{trade.sellerConfirmedAt},
                 buyer_confirmed_at = #{trade.buyerConfirmedAt},
                 completed_at = #{trade.completedAt},
+
+                pending_request_type =
+                    CASE
+                        WHEN #{trade.status} = 'COMPLETED'
+                        THEN NULL
+                        ELSE pending_request_type
+                    END,
+
+                pending_request_by =
+                    CASE
+                        WHEN #{trade.status} = 'COMPLETED'
+                        THEN NULL
+                        ELSE pending_request_by
+                    END,
+
+                pending_requested_at =
+                    CASE
+                        WHEN #{trade.status} = 'COMPLETED'
+                        THEN NULL
+                        ELSE pending_requested_at
+                    END,
+
+                pending_request_version =
+                    CASE
+                        WHEN #{trade.status} = 'COMPLETED'
+                        THEN NULL
+                        ELSE pending_request_version
+                    END,
+
                 status = #{trade.status},
                 version = version + 1
+
             WHERE id = #{trade.id}
               AND status = 'IN_PROGRESS'
               AND version = #{trade.version}
             """)
     int updateFulfillmentConfirmation(
             @Param("trade") Trade trade
+    );
+
+    @Update("""
+            UPDATE trades
+            SET fulfillment_deadline =
+                    #{trade.fulfillmentDeadline},
+
+                extended_at =
+                    #{trade.extendedAt},
+
+                pending_request_type =
+                    #{trade.pendingRequestType},
+
+                pending_request_by =
+                    #{trade.pendingRequestBy},
+
+                pending_requested_at =
+                    #{trade.pendingRequestedAt},
+
+                pending_request_version =
+                    #{trade.pendingRequestVersion},
+
+                version = version + 1
+
+            WHERE id = #{trade.id}
+              AND status = 'IN_PROGRESS'
+              AND version = #{trade.version}
+            """)
+    int updateNegotiation(
+            @Param("trade") Trade trade
+    );
+        @Update("""
+            UPDATE trades
+            SET status = 'CANCELLED',
+                cancelled_at = #{trade.cancelledAt},
+                cancellation_reason = #{trade.cancellationReason},
+                cancellation_detail = #{trade.cancellationDetail},
+
+                pending_request_type = NULL,
+                pending_request_by = NULL,
+                pending_requested_at = NULL,
+                pending_request_version = NULL,
+
+                version = version + 1
+
+            WHERE id = #{trade.id}
+              AND status = 'IN_PROGRESS'
+              AND version = #{trade.version}
+            """)
+    int cancelTrade(
+            @Param("trade") Trade trade
+    );
+        @Select("""
+            SELECT id
+            FROM trades
+            WHERE status = 'IN_PROGRESS'
+              AND fulfillment_deadline <= #{now}
+            ORDER BY fulfillment_deadline ASC, id ASC
+            LIMIT #{limit}
+            """)
+    java.util.List<Long> findExpiredTradeIds(
+            @Param("now") java.time.LocalDateTime now,
+            @Param("limit") int limit
     );
 }

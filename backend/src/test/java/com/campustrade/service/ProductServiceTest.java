@@ -214,4 +214,80 @@ class ProductServiceTest {
                 anyLong(), anyLong(), anyInt()
         );
     }
+        @Test
+    void offShelfProductCanBePublishedAgain() {
+
+        when(mapper.findById(1L))
+                .thenReturn(product(1, 1, "OFF_SHELF", 4));
+
+        when(mapper.publishOwnedDraft(1L, 1L, 4))
+                .thenReturn(1);
+
+        service.publishProduct(1L, 1L);
+
+        verify(mapper).publishOwnedDraft(1L, 1L, 4);
+    }
+
+    @Test
+    void soldProductCannotBePublishedAgain() {
+
+        when(mapper.findById(1L))
+                .thenReturn(product(1, 1, "SOLD", 4));
+
+        assertThrows(
+                ProductStatusException.class,
+                () -> service.publishProduct(1L, 1L)
+        );
+
+        verify(mapper, never()).publishOwnedDraft(
+                anyLong(), anyLong(), anyInt()
+        );
+    }
+
+    @Test
+    void tradingProductCannotBePublishedAgain() {
+
+        when(mapper.findById(1L))
+                .thenReturn(product(1, 1, "TRADING", 4));
+
+        assertThrows(
+                ProductStatusException.class,
+                () -> service.publishProduct(1L, 1L)
+        );
+
+        verify(mapper, never()).publishOwnedDraft(
+                anyLong(), anyLong(), anyInt()
+        );
+    }
+
+    @Test
+    void otherOwnerCannotRepublishOffShelfProduct() {
+
+        when(mapper.findById(1L))
+                .thenReturn(product(1, 2, "OFF_SHELF", 4));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> service.publishProduct(1L, 1L)
+        );
+
+        verify(mapper, never()).publishOwnedDraft(
+                anyLong(), anyLong(), anyInt()
+        );
+    }
+
+    @Test
+    void republishRejectsConcurrentStateChange() {
+
+        when(mapper.findById(1L))
+                .thenReturn(product(1, 1, "OFF_SHELF", 4));
+
+        when(mapper.publishOwnedDraft(1L, 1L, 4))
+                .thenReturn(0);
+
+        assertThrows(
+                ProductConflictException.class,
+                () -> service.publishProduct(1L, 1L)
+        );
+    }
 }

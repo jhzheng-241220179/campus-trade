@@ -154,4 +154,88 @@ public class Trade {
     ) {
         this.completedAt = completedAt;
     }
+        private LocalDateTime extendedAt;
+    private String pendingRequestType;
+    private Long pendingRequestBy;
+    private LocalDateTime pendingRequestedAt;
+    private Integer pendingRequestVersion;
+
+    private LocalDateTime cancelledAt;
+    private String cancellationReason;
+    private String cancellationDetail;
+
+    public LocalDateTime getExtendedAt() {
+        return extendedAt;
+    }
+
+    public void setExtendedAt(LocalDateTime extendedAt) {
+        this.extendedAt = extendedAt;
+    }
+
+    public String getPendingRequestType() {
+        return pendingRequestType;
+    }
+
+    public void setPendingRequestType(String pendingRequestType) {
+        this.pendingRequestType = pendingRequestType;
+    }
+
+    public Long getPendingRequestBy() {
+        return pendingRequestBy;
+    }
+
+    public void setPendingRequestBy(Long pendingRequestBy) {
+        this.pendingRequestBy = pendingRequestBy;
+    }
+
+    public LocalDateTime getPendingRequestedAt() {
+        return pendingRequestedAt;
+    }
+
+    public void setPendingRequestedAt(
+            LocalDateTime pendingRequestedAt
+    ) {
+        this.pendingRequestedAt = pendingRequestedAt;
+    }
+
+    public Integer getPendingRequestVersion() {
+        return pendingRequestVersion;
+    }
+
+    public void setPendingRequestVersion(
+            Integer pendingRequestVersion
+    ) {
+        this.pendingRequestVersion = pendingRequestVersion;
+    }
+
+    public LocalDateTime getCancelledAt() {
+        return cancelledAt;
+    }
+
+    public void setCancelledAt(LocalDateTime cancelledAt) {
+        this.cancelledAt = cancelledAt;
+    }
+
+    public String getCancellationReason() {
+        return cancellationReason;
+    }
+
+    public void setCancellationReason(String cancellationReason) {
+        this.cancellationReason = cancellationReason;
+    }
+
+    public String getCancellationDetail() {
+        return cancellationDetail;
+    }
+
+    public void setCancellationDetail(String cancellationDetail) {
+        this.cancellationDetail = cancellationDetail;
+    }
+
+    public void clearPendingRequest() {
+        this.pendingRequestType = null;
+        this.pendingRequestBy = null;
+        this.pendingRequestedAt = null;
+        this.pendingRequestVersion = null;
+    }
 }

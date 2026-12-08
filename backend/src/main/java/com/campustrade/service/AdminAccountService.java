@@ -1,4 +1,3 @@
-
 package com.campustrade.service;
 
 import com.campustrade.exception.ProductConflictException;
@@ -14,15 +13,21 @@ import java.util.List;
 public class AdminAccountService {
 
     private final JdbcTemplate jdbcTemplate;
+
     private final ReservationLifecycleService reservationLifecycleService;
+
+    private final TradeGovernanceService tradeGovernanceService;
 
     public AdminAccountService(
             JdbcTemplate jdbcTemplate,
-            ReservationLifecycleService reservationLifecycleService
+            ReservationLifecycleService reservationLifecycleService,
+            TradeGovernanceService tradeGovernanceService
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.reservationLifecycleService =
                 reservationLifecycleService;
+        this.tradeGovernanceService =
+                tradeGovernanceService;
     }
 
     private record TargetUser(
@@ -34,6 +39,7 @@ public class AdminAccountService {
     }
 
     private TargetUser lockUser(Long userId) {
+
         List<TargetUser> users = jdbcTemplate.query(
                 """
                 SELECT id, role, status, email_verified
@@ -51,6 +57,7 @@ public class AdminAccountService {
         );
 
         if (users.isEmpty()) {
+
             throw new ProductConflictException(
                     "目标用户不存在"
             );
@@ -60,7 +67,9 @@ public class AdminAccountService {
     }
 
     private void requireNormalUser(TargetUser user) {
+
         if (!"USER".equals(user.role())) {
+
             throw new ProductConflictException(
                     "该接口只能管理普通用户，不能操作管理员账户"
             );
@@ -69,11 +78,13 @@ public class AdminAccountService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void ban(Long userId) {
+
         TargetUser user = lockUser(userId);
 
         requireNormalUser(user);
 
         if (!"ACTIVE".equals(user.status())) {
+
             throw new ProductConflictException(
                     "只有正常状态的普通用户可以封禁"
             );
@@ -91,10 +102,15 @@ public class AdminAccountService {
         );
 
         if (updated != 1) {
+
             throw new ProductConflictException(
                     "用户状态已变化，请刷新后重试"
             );
         }
+
+        // 取消该用户参与的正式交易。
+        tradeGovernanceService
+                .cancelTradesForBannedUser(userId);
 
         // 取消该用户作为卖家时的有效预约。
         reservationLifecycleService
@@ -105,7 +121,6 @@ public class AdminAccountService {
                 .cancelBuyerReservations(userId);
 
         // 已发布商品撤回为草稿。
-        // 原有草稿、已下架商品及图片保持不变。
         jdbcTemplate.update(
                 """
                 UPDATE products
@@ -120,17 +135,20 @@ public class AdminAccountService {
 
     @Transactional
     public void unban(Long userId) {
+
         TargetUser user = lockUser(userId);
 
         requireNormalUser(user);
 
         if (!"BANNED".equals(user.status())) {
+
             throw new ProductConflictException(
                     "只有已封禁用户可以解封"
             );
         }
 
         if (!user.emailVerified()) {
+
             throw new ProductConflictException(
                     "邮箱尚未验证，不能直接恢复为正常账户"
             );
@@ -149,12 +167,12 @@ public class AdminAccountService {
         );
 
         if (updated != 1) {
+
             throw new ProductConflictException(
                     "用户状态已变化，请刷新后重试"
             );
         }
 
-        // 解封后不恢复历史预约。
-        // 商品保持草稿，由用户自行决定是否重新发布。
+        // 解封后不恢复历史预约和正式交易。
     }
 }

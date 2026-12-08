@@ -183,9 +183,10 @@ public class ProductService {
 
         requireOwner(product, id, sellerId);
 
-        if (!"DRAFT".equals(product.getStatus())) {
+        if (!"DRAFT".equals(product.getStatus())
+                && !"OFF_SHELF".equals(product.getStatus())) {
             throw new ProductStatusException(
-                    "只有草稿状态的商品允许发布"
+                    "只有草稿或已下架商品允许发布"
             );
         }
 

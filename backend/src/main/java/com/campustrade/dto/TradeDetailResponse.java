@@ -36,7 +36,23 @@ public record TradeDetailResponse(
 
         LocalDateTime buyerConfirmedAt,
 
-        LocalDateTime completedAt
+        LocalDateTime completedAt,
+
+        LocalDateTime extendedAt,
+
+        String pendingRequestType,
+
+        Long pendingRequestBy,
+
+        LocalDateTime pendingRequestedAt,
+
+        Integer pendingRequestVersion,
+
+        LocalDateTime cancelledAt,
+
+        String cancellationReason,
+
+        String cancellationDetail
 
 ) {
 
@@ -68,7 +84,16 @@ public record TradeDetailResponse(
 
                 trade.getSellerConfirmedAt(),
                 trade.getBuyerConfirmedAt(),
-                trade.getCompletedAt()
+                trade.getCompletedAt(),
+
+                trade.getExtendedAt(),
+                trade.getPendingRequestType(),
+                trade.getPendingRequestBy(),
+                trade.getPendingRequestedAt(),
+                trade.getPendingRequestVersion(),
+                trade.getCancelledAt(),
+                trade.getCancellationReason(),
+                trade.getCancellationDetail()
         );
     }
 }
