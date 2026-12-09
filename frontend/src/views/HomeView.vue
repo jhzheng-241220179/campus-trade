@@ -99,6 +99,12 @@ async function handleLogout() {
             <RouterLink to="/products/mine" class="nav-link">
               我的商品
             </RouterLink>
+            <RouterLink to="/profile" class="nav-link">
+              个人资料
+            </RouterLink>
+            <RouterLink to="/trades/mine" class="nav-link">
+              我的交易
+            </RouterLink>
 
             <RouterLink
               v-if="isAdmin"

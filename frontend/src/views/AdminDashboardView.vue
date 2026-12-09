@@ -69,6 +69,10 @@ function statusLabel(status: string): string {
       return '已发布'
     case 'OFF_SHELF':
       return '已下架'
+    case 'TRADING':
+      return '交易中'
+    case 'SOLD':
+      return '已售出'
     default:
       return status
   }
@@ -151,9 +155,12 @@ async function handleBan(user: AdminUser) {
 
   const confirmed = window.confirm(
     `确定封禁用户“${user.nickname}”（#${user.id}）吗？\n\n` +
-    '封禁后，该用户将无法继续操作账户，' +
-    '其所有已发布商品会撤回为草稿。\n' +
-    '原有草稿和图片将保留。',
+    '封禁后，该用户将无法继续操作账户。\n' +
+    '其已发布商品会撤回为草稿，' +
+    '相关预约及匹配流程将结束。\n' +
+    '该用户参与的正式交易将被取消，' +
+    '关联商品将下架。\n' +
+    '原有草稿、图片及历史交易记录将保留。',
   )
 
   if (!confirmed) return
@@ -166,7 +173,7 @@ async function handleBan(user: AdminUser) {
     await banUser(user.id)
 
     successMessage.value =
-      `用户 #${user.id} 已封禁，已发布商品已撤回为草稿`
+      `用户 #${user.id} 已封禁，相关商品、预约及正式交易已处理`
 
     await loadData()
   } catch (error) {
@@ -213,13 +220,22 @@ async function handleUnban(user: AdminUser) {
 
 async function handleOffShelf(product: AdminProduct) {
   if (busyAction.value) return
-  if (product.status !== 'PUBLISHED') return
+  if (
+    product.status !== 'PUBLISHED' &&
+    product.status !== 'TRADING'
+  ) {
+    return
+  }
 
   const confirmed = window.confirm(
     `确定强制下架“${product.title}”（#${product.id}）吗？\n\n` +
-    '商品将从公开广场和详情页撤下。' +
-    '商品记录及图片仍会保留，' +
-    '卖家无法直接重新发布该商品。',
+    (
+      product.status === 'TRADING'
+        ? '关联正式交易将被取消，已有履约记录仍然保留。'
+        : '当前预约及匹配流程将按平台规则结束。'
+    ) +
+    '\n商品记录及图片仍会保留。' +
+    '卖家在满足发布条件时可以重新上架。',
   )
 
   if (!confirmed) return
@@ -284,6 +300,9 @@ onMounted(async () => {
         <nav class="top-nav">
           <RouterLink to="/">返回首页</RouterLink>
           <RouterLink to="/products">商品广场</RouterLink>
+          <RouterLink to="/admin/trades">
+            正式交易管理
+          </RouterLink>
         </nav>
       </header>
 
@@ -536,7 +555,10 @@ onMounted(async () => {
 
                     <td>
                       <button
-                        v-if="product.status === 'PUBLISHED'"
+                        v-if="
+                          product.status === 'PUBLISHED' ||
+                          product.status === 'TRADING'
+                        "
                         type="button"
                         class="action danger-action"
                         :disabled="!!busyAction"

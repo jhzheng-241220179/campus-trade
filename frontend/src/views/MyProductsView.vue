@@ -517,13 +517,38 @@ onUnmounted(() => {
                 </button>
               </template>
 
-              <span
+              <template
                 v-else-if="
                   product.status === 'OFF_SHELF'
                 "
+              >
+                <button
+                  type="button"
+                  class="primary-button"
+                  :disabled="busyProductId !== null"
+                  @click="handlePublish(product)"
+                >
+                  {{
+                    busyProductId === product.id
+                      ? '处理中...'
+                      : '重新上架'
+                  }}
+                </button>
+              </template>
+
+              <RouterLink
+                v-else-if="product.status === 'TRADING'"
+                :to="`/products/${product.id}`"
+                class="secondary-link"
+              >
+                查看交易
+              </RouterLink>
+
+              <span
+                v-else-if="product.status === 'SOLD'"
                 class="off-shelf-note"
               >
-                已下架，当前不可公开查看
+                商品已售出
               </span>
             </div>
           </div>

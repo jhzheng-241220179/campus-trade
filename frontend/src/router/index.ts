@@ -1,4 +1,3 @@
-
 import {
   createRouter,
   createWebHistory,
@@ -17,6 +16,10 @@ import ProductPublishView from '../views/ProductPublishView.vue'
 import MyProductsView from '../views/MyProductsView.vue'
 import ProductEditView from '../views/ProductEditView.vue'
 import AdminDashboardView from '../views/AdminDashboardView.vue'
+import ProfileView from '../views/ProfileView.vue'
+import TradeDetailView from '../views/TradeDetailView.vue'
+import MyTradesView from '../views/MyTradesView.vue'
+import AdminTradesView from '../views/AdminTradesView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -46,6 +49,14 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: LoginView,
+    },
+    {
+      path: '/profile',
+      name: 'profile',
+      component: ProfileView,
+      meta: {
+        requiresAuth: true,
+      },
     },
     {
       path: '/products',
@@ -82,9 +93,34 @@ const router = createRouter({
       component: ProductDetailView,
     },
     {
+      path: '/trades/mine',
+      name: 'my-trades',
+      component: MyTradesView,
+      meta: {
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/trades/:id',
+      name: 'trade-detail',
+      component: TradeDetailView,
+      meta: {
+        requiresAuth: true,
+      },
+    },
+    {
       path: '/admin',
       name: 'admin-dashboard',
       component: AdminDashboardView,
+      meta: {
+        requiresAuth: true,
+        requiresAdmin: true,
+      },
+    },
+    {
+      path: '/admin/trades',
+      name: 'admin-trades',
+      component: AdminTradesView,
       meta: {
         requiresAuth: true,
         requiresAdmin: true,
