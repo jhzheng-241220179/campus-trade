@@ -164,13 +164,13 @@ def verify_matching(
     ).total_seconds()
 
     check(
-        matching_seconds == 3600,
-        "Matching period is 60 minutes"
+        matching_seconds == 60,
+        "Matching period uses integration configuration (60s)"
     )
 
     check(
-        invitation_seconds == 900,
-        "Buyer response period is 15 minutes"
+        invitation_seconds == 20,
+        "Buyer response period uses integration configuration (20s)"
     )
 
     check(

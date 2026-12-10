@@ -30,3 +30,9 @@ Thumbs.db
 **/__pycache__/
 **/.pytest_cache/
 *.pyc
+
+# Runtime logs
+*.log
+
+# Integration test artifacts
+/scripts/integration/artifacts/

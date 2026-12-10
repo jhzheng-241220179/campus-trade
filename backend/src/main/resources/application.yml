@@ -30,3 +30,8 @@ app:
     from: ${SMTP_USERNAME}
   verification:
     hmac-secret: ${VERIFICATION_HMAC_SECRET}
+
+campustrade:
+  reservation:
+    scheduler:
+      enabled: true

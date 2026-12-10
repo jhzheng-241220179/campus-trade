@@ -1442,7 +1442,9 @@ def test_transaction_rollback(
                 price,
                 status,
                 fulfillment_deadline,
-                created_at
+                created_at,
+                cancelled_at,
+                cancellation_reason
             )
             VALUES (
                 %s, %s, %s, %s, %s, %s,
@@ -1451,7 +1453,9 @@ def test_transaction_rollback(
                     CURRENT_TIMESTAMP(3),
                     INTERVAL 72 HOUR
                 ),
-                CURRENT_TIMESTAMP(3)
+                CURRENT_TIMESTAMP(3),
+                CURRENT_TIMESTAMP(3),
+                'ADMIN_CANCELLED'
             )
             """,
             (

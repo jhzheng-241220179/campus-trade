@@ -1327,6 +1327,9 @@ def test_admin_governance(
 
     seller = pages["seller"]
     buyer = pages["buyer_a"]
+    admin = pages["admin"]
+
+    buyer_id = accounts["buyer_a"].id
 
     trade_id = create_active_trade(
         connection,
@@ -1338,34 +1341,122 @@ def test_admin_governance(
     open_trade(seller, trade_id)
     open_trade(buyer, trade_id)
 
-    admin = clients["admin"]
+    open_page(admin, "/admin")
 
-    # 沿用 Day 31 已验证的治理接口，
-    # 本场景重点检查浏览器同步。
+    expect_heading(
+        admin,
+        "管理后台",
+        timeout=TIMEOUT,
+    )
+
+    def find_row(record_id):
+
+        return admin.locator(
+            "tbody tr"
+        ).filter(
+            has=admin.get_by_role(
+                "cell",
+                name=f"#{record_id}",
+                exact=True,
+            )
+        ).filter(
+            has=admin.locator(
+                f"td:first-child"
+            ).get_by_text(
+                f"#{record_id}",
+                exact=True,
+            )
+        )
 
     if action == "ban":
 
-        admin.request(
-            "POST",
-            (
-                "/api/admin/users/"
-                f"{accounts['buyer_a'].id}/ban"
-            ),
+        click_button(
+            admin,
+            "用户管理",
+        )
+
+        row = find_row(buyer_id)
+
+        expect(
+            row.locator(".status")
+        ).to_have_text(
+            "正常",
+            timeout=TIMEOUT,
+        )
+
+        row.get_by_role(
+            "button",
+            name="封禁",
+            exact=True,
+        ).click()
+
+        expect(
+            row.locator(".status")
+        ).to_have_text(
+            "已封禁",
+            timeout=TIMEOUT,
+        )
+
+        expect(
+            admin.locator(".notice.success")
+        ).to_contain_text(
+            f"用户 #{buyer_id} 已封禁",
+            timeout=TIMEOUT,
         )
 
         reason = "ACCOUNT_BANNED"
 
-    else:
+    elif action == "off-shelf":
 
-        admin.request(
-            "POST",
-            (
-                "/api/admin/products/"
-                f"{product_id}/off-shelf"
-            ),
+        click_button(
+            admin,
+            "商品管理",
+        )
+
+        row = find_row(product_id)
+
+        expect(
+            row.locator(".status")
+        ).to_have_text(
+            "交易中",
+            timeout=TIMEOUT,
+        )
+
+        row.get_by_role(
+            "button",
+            name="强制下架",
+            exact=True,
+        ).click()
+
+        expect(
+            row.locator(".status")
+        ).to_have_text(
+            "已下架",
+            timeout=TIMEOUT,
+        )
+
+        expect(
+            row.get_by_role(
+                "button",
+                name="强制下架",
+                exact=True,
+            )
+        ).to_have_count(0)
+
+        expect(
+            admin.locator(".notice.success")
+        ).to_contain_text(
+            f"商品 #{product_id} 已强制下架",
+            timeout=TIMEOUT,
         )
 
         reason = "ADMIN_OFF_SHELF"
+
+    else:
+
+        raise ValueError(
+            f"Unsupported governance action: {action}"
+        )
 
     expect_trade_status(
         seller,
@@ -1373,7 +1464,6 @@ def test_admin_governance(
     )
 
     expect_no_contact(seller)
-
     expect_no_operations(seller)
 
     if action == "off-shelf":
@@ -1384,10 +1474,9 @@ def test_admin_governance(
         )
 
         expect_no_contact(buyer)
-
         expect_no_operations(buyer)
 
-    verify_cancelled(
+    cancelled = verify_cancelled(
         connection,
         product_id,
         trade_id,
@@ -1396,24 +1485,78 @@ def test_admin_governance(
 
     if action == "ban":
 
-        admin.request(
-            "POST",
-            (
-                "/api/admin/users/"
-                f"{accounts['buyer_a'].id}/unban"
-            ),
+        rows = query_database(
+            connection,
+            """
+            SELECT status
+            FROM users
+            WHERE id = %s
+            """,
+            (buyer_id,),
+        )
+
+        check(
+            len(rows) == 1
+            and rows[0]["status"] == "BANNED",
+            "E09: Buyer account banned in database",
+        )
+
+        row = find_row(buyer_id)
+
+        row.get_by_role(
+            "button",
+            name="解封",
+            exact=True,
+        ).click()
+
+        expect(
+            row.locator(".status")
+        ).to_have_text(
+            "正常",
+            timeout=TIMEOUT,
+        )
+
+        expect(
+            admin.locator(".notice.success")
+        ).to_contain_text(
+            f"用户 #{buyer_id} 已解封",
+            timeout=TIMEOUT,
+        )
+
+        rows = query_database(
+            connection,
+            """
+            SELECT status
+            FROM users
+            WHERE id = %s
+            """,
+            (buyer_id,),
+        )
+
+        check(
+            len(rows) == 1
+            and rows[0]["status"] == "ACTIVE",
+            "E09: Buyer account restored",
         )
 
         check(
             get_trade(
                 connection,
                 trade_id,
-            )["status"] == "CANCELLED",
-            "Unban does not restore trade",
+            ) == cancelled,
+            "E09: Unban does not restore trade",
+        )
+
+        check(
+            get_product(
+                connection,
+                product_id,
+            )["status"] == "OFF_SHELF",
+            "E09: Unban does not republish product",
         )
 
     print(
-        f"[PASS] E09: Governance sync ({action})"
+        f"[PASS] E09: Full browser governance ({action})"
     )
 
 
@@ -1496,8 +1639,10 @@ def main():
 
     with sync_playwright() as playwright:
 
-        browser = playwright.chromium.launch(
-            channel="chrome",
+        browser = __import__(
+            "browser_config"
+        ).launch_browser(
+            playwright,
             headless=True,
         )
 

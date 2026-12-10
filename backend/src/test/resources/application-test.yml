@@ -25,3 +25,8 @@ app:
     from: test@example.com
   verification:
     hmac-secret: ${CT_TEST_HMAC_SECRET}
+
+campustrade:
+  reservation:
+    scheduler:
+      enabled: false

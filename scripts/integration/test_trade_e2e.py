@@ -806,8 +806,10 @@ def main():
 
         with sync_playwright() as playwright:
 
-            browser = playwright.chromium.launch(
-                channel="chromium",
+            browser = __import__(
+                "browser_config"
+            ).launch_browser(
+                playwright,
                 headless=True,
             )
 

@@ -1,4 +1,3 @@
-
 package com.campustrade.controller;
 
 import com.campustrade.config.SecurityConfig;
@@ -6,20 +5,26 @@ import com.campustrade.dto.CurrentUserResponse;
 import com.campustrade.service.CurrentUserService;
 import com.campustrade.service.EmailVerificationFacade;
 import com.campustrade.service.LoginService;
+import com.campustrade.service.UserService;
 
+import java.sql.ResultSet;
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -42,6 +47,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(SecurityConfig.class)
 class LoginControllerTest {
 
+    private static final String EMAIL =
+            "student@example.com";
+
+    private static final String PASSWORD =
+            "Password123!";
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -55,7 +66,13 @@ class LoginControllerTest {
     private EmailVerificationFacade emailVerificationFacade;
 
     @MockitoBean
+    private UserService userService;
+
+    @MockitoBean
     private UserDetailsService userDetailsService;
+
+    @MockitoBean
+    private JdbcTemplate jdbcTemplate;
 
     private final String loginJson = """
             {
@@ -64,12 +81,46 @@ class LoginControllerTest {
             }
             """;
 
+    @BeforeEach
+    void setUp() {
+
+        when(jdbcTemplate.query(
+                anyString(),
+                org.mockito.ArgumentMatchers
+                        .<RowMapper<Object>>any(),
+                eq(EMAIL)
+        )).thenAnswer(invocation -> {
+
+            RowMapper<?> mapper =
+                    invocation.getArgument(1);
+
+            ResultSet rs = mock(ResultSet.class);
+
+            when(rs.getString("status"))
+                    .thenReturn("ACTIVE");
+
+            when(rs.getString("role"))
+                    .thenReturn("USER");
+
+            when(rs.getBoolean("email_verified"))
+                    .thenReturn(true);
+
+            return List.of(
+                    mapper.mapRow(rs, 0)
+            );
+        });
+    }
+
     private Authentication authenticatedUser() {
 
         return UsernamePasswordAuthenticationToken.authenticated(
-                "student@example.com",
+                EMAIL,
                 null,
-                List.of()
+                List.of(
+                        new SimpleGrantedAuthority(
+                                "ROLE_USER"
+                        )
+                )
         );
     }
 
@@ -79,8 +130,8 @@ class LoginControllerTest {
     void successfulLoginShouldCreateSession() throws Exception {
 
         when(loginService.login(
-                "student@example.com",
-                "Password123!"
+                EMAIL,
+                PASSWORD
         )).thenReturn(authenticatedUser());
 
         MvcResult result = mockMvc.perform(
@@ -91,8 +142,7 @@ class LoginControllerTest {
         )
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.code").value(200))
-        .andExpect(jsonPath("$.data")
-                .value("student@example.com"))
+        .andExpect(jsonPath("$.data").value(EMAIL))
         .andReturn();
 
         assertNotNull(
@@ -100,24 +150,24 @@ class LoginControllerTest {
         );
     }
 
-    // 2. 登录后，后续请求应该能够恢复用户身份并查询个人信息
+    // 2. 登录后，后续请求应该恢复用户身份
 
     @Test
     void sessionShouldAuthenticateLaterRequests() throws Exception {
 
         when(loginService.login(
-                "student@example.com",
-                "Password123!"
+                EMAIL,
+                PASSWORD
         )).thenReturn(authenticatedUser());
 
         when(currentUserService.getCurrentUser(
-                "student@example.com"
+                EMAIL
         )).thenReturn(
                 Optional.of(
                         new CurrentUserResponse(
                                 1L,
                                 "CampusUser",
-                                "student@example.com",
+                                EMAIL,
                                 "USER",
                                 true
                         )
@@ -149,7 +199,7 @@ class LoginControllerTest {
         .andExpect(jsonPath("$.data.nickname")
                 .value("CampusUser"))
         .andExpect(jsonPath("$.data.email")
-                .value("student@example.com"))
+                .value(EMAIL))
         .andExpect(jsonPath("$.data.role")
                 .value("USER"))
         .andExpect(jsonPath("$.data.emailVerified")
@@ -179,10 +229,12 @@ class LoginControllerTest {
     void wrongPasswordShouldReturn401() throws Exception {
 
         when(loginService.login(
-                "student@example.com",
-                "Password123!"
+                EMAIL,
+                PASSWORD
         )).thenThrow(
-                new BadCredentialsException("Bad credentials")
+                new BadCredentialsException(
+                        "Bad credentials"
+                )
         );
 
         MvcResult result = mockMvc.perform(
@@ -200,8 +252,11 @@ class LoginControllerTest {
                         result.getRequest().getSession(false);
 
         if (session != null) {
+
             assertNull(
-                    session.getAttribute("SPRING_SECURITY_CONTEXT")
+                    session.getAttribute(
+                            "SPRING_SECURITY_CONTEXT"
+                    )
             );
         }
     }
@@ -217,18 +272,21 @@ class LoginControllerTest {
         .andExpect(status().isUnauthorized());
     }
 
-    // 6. 用户不存在时，当前用户信息接口应该返回 404
+    // 6. 通过安全过滤器后，Controller 查询不到用户时返回404
 
     @Test
     void meShouldReturn404WhenUserDoesNotExist() throws Exception {
 
         when(currentUserService.getCurrentUser(
-                "student@example.com"
+                EMAIL
         )).thenReturn(Optional.empty());
 
         mockMvc.perform(
                 get("/api/auth/me")
-                        .with(user("student@example.com"))
+                        .with(
+                                user(EMAIL)
+                                        .roles("USER")
+                        )
         )
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.code").value(404));
@@ -240,8 +298,8 @@ class LoginControllerTest {
     void logoutShouldInvalidateSession() throws Exception {
 
         when(loginService.login(
-                "student@example.com",
-                "Password123!"
+                EMAIL,
+                PASSWORD
         )).thenReturn(authenticatedUser());
 
         MvcResult loginResult = mockMvc.perform(
@@ -286,39 +344,87 @@ class LoginControllerTest {
         .andExpect(status().isForbidden());
     }
 
-@Test
-void successfulLoginShouldRotateExistingSessionId() throws Exception {
+    // 9. 登录成功后应该更换已有 Session ID
 
-    when(loginService.login(
-            "student@example.com",
-            "Password123!"
-    )).thenReturn(authenticatedUser());
+    @Test
+    void successfulLoginShouldRotateExistingSessionId()
+            throws Exception {
 
-    MockHttpSession existingSession = new MockHttpSession();
+        when(loginService.login(
+                EMAIL,
+                PASSWORD
+        )).thenReturn(authenticatedUser());
 
-    String originalSessionId = existingSession.getId();
+        MockHttpSession existingSession =
+                new MockHttpSession();
 
-    MvcResult result = mockMvc.perform(
-            post("/api/auth/login")
-                    .session(existingSession)
-                    .with(csrf())
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(loginJson)
-    )
-    .andExpect(status().isOk())
-    .andReturn();
+        String originalSessionId =
+                existingSession.getId();
 
-    MockHttpSession resultingSession =
-            (MockHttpSession)
-                    result.getRequest().getSession(false);
+        MvcResult result = mockMvc.perform(
+                post("/api/auth/login")
+                        .session(existingSession)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson)
+        )
+        .andExpect(status().isOk())
+        .andReturn();
 
-    assertNotNull(resultingSession);
+        MockHttpSession resultingSession =
+                (MockHttpSession)
+                        result.getRequest().getSession(false);
 
-    assertNotEquals(
-            originalSessionId,
-            resultingSession.getId(),
-            "登录成功后应该更换 Session ID"
-    );
-}
+        assertNotNull(resultingSession);
 
+        assertNotEquals(
+                originalSessionId,
+                resultingSession.getId(),
+                "登录成功后应该更换 Session ID"
+        );
+    }
+
+    // 10. 数据库中不存在账户时，安全过滤器应该拒绝请求
+
+    @Test
+    void missingAccountShouldInvalidateSession()
+            throws Exception {
+
+        when(loginService.login(
+                EMAIL,
+                PASSWORD
+        )).thenReturn(authenticatedUser());
+
+        MvcResult loginResult = mockMvc.perform(
+                post("/api/auth/login")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson)
+        )
+        .andExpect(status().isOk())
+        .andReturn();
+
+        MockHttpSession session =
+                (MockHttpSession)
+                        loginResult.getRequest().getSession(false);
+
+        assertNotNull(session);
+
+        when(jdbcTemplate.query(
+                anyString(),
+                org.mockito.ArgumentMatchers
+                        .<RowMapper<Object>>any(),
+                eq(EMAIL)
+        )).thenReturn(List.of());
+
+        mockMvc.perform(
+                get("/api/auth/me")
+                        .session(session)
+        )
+        .andExpect(status().isUnauthorized());
+
+        assertTrue(session.isInvalid());
+
+        verifyNoInteractions(currentUserService);
+    }
 }
